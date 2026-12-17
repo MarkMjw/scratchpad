@@ -2,6 +2,8 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class NoteTextView: NSTextView {
+    private let tabUndoManager = UndoManager()
+    override var undoManager: UndoManager? { tabUndoManager }
     static let bodyFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
     var onPasteError: ((Error) -> Void)?
     private let highlighter = MarkdownHighlighter()
@@ -145,17 +147,24 @@ final class NoteTextView: NSTextView {
     func fitImagesToWidth() {
         guard let textStorage else { return }
         let width = max(120, (textContainer?.containerSize.width ?? 480) - 10)
+        var boundsChanged = false
         textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) {
             value, _, _ in
             guard let attachment = value as? NSTextAttachment,
                   let data = attachment.fileWrapper?.regularFileContents,
                   let image = NSImage(data: data) else { return }
             let scale = min(1, width / max(1, image.size.width))
-            attachment.bounds = NSRect(
+            let bounds = NSRect(
                 x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale
             )
+            if attachment.bounds != bounds {
+                attachment.bounds = bounds
+                boundsChanged = true
+            }
         }
-        layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage.length), actualCharacterRange: nil)
+        if boundsChanged {
+            layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage.length), actualCharacterRange: nil)
+        }
     }
 
     private enum ImageError: LocalizedError {
