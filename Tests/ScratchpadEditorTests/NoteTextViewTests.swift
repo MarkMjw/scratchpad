@@ -21,6 +21,79 @@ final class NoteTextViewTests: XCTestCase {
         editor = nil
     }
 
+    func testReturnContinuesBareNumberThenExitsEmptyItem() {
+        editor.string = "1."
+        pressReturn(at: 2)
+        XCTAssertEqual(editor.string, "1.\n2. ")
+        XCTAssertEqual(editor.selectedRange().location, 6)
+        editor.insertNewline(nil)
+        XCTAssertEqual(editor.string, "1.\n")
+        XCTAssertEqual(editor.selectedRange().location, 3)
+    }
+
+    func testReturnSplitsItemAndRenumbersOnlyTheContinuousRun() {
+        editor.string = "8. 排查😀日志\n9. 验证\n   - 子项\n\n10. 收尾\n15. 手写跳号\n16. 后续\n\n1. 另一段"
+        pressReturn(at: ("8. 排查😀" as NSString).length)
+        XCTAssertEqual(editor.string, "8. 排查😀\n9. 日志\n10. 验证\n   - 子项\n\n11. 收尾\n15. 手写跳号\n16. 后续\n\n1. 另一段")
+        XCTAssertEqual(editor.selectedRange().location, ("8. 排查😀\n9. " as NSString).length)
+    }
+
+    func testReturnContinuesIndentedListAtItsOwnLevel() {
+        editor.string = "1. outer\n    1. child\n    2. sibling\n2. outer sibling"
+        pressReturn(at: ("1. outer\n    1. child" as NSString).length)
+        XCTAssertEqual(editor.string, "1. outer\n    1. child\n    2. \n    3. sibling\n2. outer sibling")
+    }
+
+    func testReturnAndRenumberUndoTogetherWithAttachmentsIntact() throws {
+        let window = NSWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = editor
+        let attachment = NSTextAttachment(fileWrapper: FileWrapper(regularFileWithContents: try makePNG()))
+        let original = NSMutableAttributedString(string: "1. first\n2. ")
+        original.append(NSAttributedString(attachment: attachment))
+        original.append(NSAttributedString(string: "\n3. last"))
+        try XCTUnwrap(editor.textStorage).setAttributedString(original)
+        let undo = try XCTUnwrap(editor.undoManager)
+        editor.setSelectedRange(NSRange(location: 8, length: 0))
+        editor.insertText("!", replacementRange: editor.selectedRange())
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        pressReturn(at: 9)
+        let after = "1. first!\n2. \n3. \u{FFFC}\n4. last"
+        XCTAssertEqual(editor.string, after)
+        let afterImageIndex = (after as NSString).range(of: "\u{FFFC}").location
+        XCTAssertNotNil(editor.textStorage?.attribute(.attachment, at: afterImageIndex, effectiveRange: nil))
+        undo.undo()
+        let before = "1. first!\n2. \u{FFFC}\n3. last"
+        XCTAssertEqual(editor.string, before)
+        let beforeImageIndex = (before as NSString).range(of: "\u{FFFC}").location
+        XCTAssertNotNil(editor.textStorage?.attribute(.attachment, at: beforeImageIndex, effectiveRange: nil))
+        undo.redo()
+        XCTAssertEqual(editor.string, after)
+        XCTAssertNotNil(editor.textStorage?.attribute(.attachment, at: afterImageIndex, effectiveRange: nil))
+        window.contentView = nil
+    }
+
+    func testReturnContinuesUnorderedAndTaskItems() {
+        for (item, prefix) in [("- note", "- "), ("* detail", "* "), ("+ detail", "+ "),
+                               ("- [x] done", "- [ ] "), ("4) [ ] next", "5) [ ] ")] {
+            editor.string = item
+            pressReturn(at: (item as NSString).length)
+            XCTAssertEqual(editor.string, item + "\n" + prefix)
+            editor.insertNewline(nil)
+            XCTAssertEqual(editor.string, item + "\n")
+        }
+    }
+
+    func testReturnInsideCodeOrPlainTextKeepsNativeNewline() {
+        for item in ["```swift\n1. literal", "~~~\n1. literal\n~~~", "1. outer\n    ```sh\n    1. literal",
+                     "    1. indented", "1.25"] {
+            editor.string = item
+            let cursor = item.hasSuffix("\n~~~") ? (item as NSString).length - 4 : (item as NSString).length
+            pressReturn(at: cursor)
+            let expected = (item as NSString).replacingCharacters(in: NSRange(location: cursor, length: 0), with: "\n")
+            XCTAssertEqual(editor.string, expected)
+        }
+    }
+
     func testFormattedMarkdownPasteBecomesLiteralMonospacedText() throws {
         let markdown = "# 标题\n**bold**\n```swift\nlet x = \"hi\"\n```"
         let rich = NSAttributedString(string: markdown, attributes: [.font: NSFont.boldSystemFont(ofSize: 30)])
@@ -133,6 +206,11 @@ final class NoteTextViewTests: XCTestCase {
         XCTAssertGreaterThan(rect.height, 0)
         let attachment = try XCTUnwrap(editor.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)
         XCTAssertEqual(attachment.fileWrapper?.regularFileContents, png)
+    }
+
+    private func pressReturn(at cursor: Int) {
+        editor.setSelectedRange(NSRange(location: cursor, length: 0))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     }
 
     private func makePNG() throws -> Data {

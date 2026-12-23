@@ -50,16 +50,19 @@ final class NoteTabTests: XCTestCase {
         XCTAssertEqual(try editor(in: controller).string, "第二页")
     }
 
-    func testClickingInactiveNameSelectsAndRenamesInlineThenRestoresAfterRestart() throws {
+    func testClickingInactiveNameSelectsBeforeASecondClickRenames() throws {
         let controller = makeController()
         controller.showAndFocus()
         let first = controller.notebook.selectedID
         XCTAssertTrue(controller.addTab())
         let inactive = try XCTUnwrap(tabViews(in: controller).first { $0.id == first })
-        inactive.nameButton.performClick(nil)
+        try clickName(of: inactive)
         XCTAssertEqual(controller.notebook.selectedID, first)
         let selected = try XCTUnwrap(tabViews(in: controller).first { $0.id == first })
         let field = try XCTUnwrap(descendants(of: selected).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        XCTAssertTrue(field.isHidden)
+        XCTAssertTrue(controller.window?.firstResponder === (try editor(in: controller)))
+        try clickName(of: selected)
         XCTAssertFalse(field.isHidden)
         let fieldEditor = try XCTUnwrap(field.currentEditor())
         fieldEditor.string = "工作笔记"
@@ -68,6 +71,59 @@ final class NoteTabTests: XCTestCase {
         let restored = makeController()
         XCTAssertEqual(restored.notebook.tabs[0].name, "工作笔记")
         XCTAssertEqual(restored.notebook.selectedID, first)
+    }
+
+    func testDraggingTabByNameReordersAndPreservesCurrentEditorAcrossRestart() throws {
+        let controller = makeController()
+        let first = controller.notebook.selectedID
+        XCTAssertTrue(controller.addTab())
+        let second = controller.notebook.selectedID
+        XCTAssertTrue(controller.addTab())
+        let third = controller.notebook.selectedID
+        controller.showAndFocus()
+        let currentEditor = try editor(in: controller)
+        currentEditor.insertText("当前内容", replacementRange: currentEditor.selectedRange())
+        currentEditor.setSelectedRange(NSRange(location: 1, length: 0))
+
+        let tabs = tabViews(in: controller)
+        let source = try XCTUnwrap(tabs.first { $0.id == first })
+        let viewport = try XCTUnwrap(source.enclosingScrollView?.contentView)
+        let end = viewport.convert(NSPoint(x: viewport.bounds.maxX - 10, y: viewport.bounds.midY), to: nil)
+        try dragName(of: source, to: end)
+
+        XCTAssertEqual(controller.notebook.tabs.map(\.id), [second, third, first])
+        XCTAssertEqual(tabViews(in: controller).map(\.id), [second, third, first])
+        XCTAssertEqual(controller.notebook.selectedID, third)
+        XCTAssertTrue(try editor(in: controller) === currentEditor)
+        XCTAssertEqual(currentEditor.selectedRange().location, 1)
+        XCTAssertTrue(currentEditor.undoManager?.canUndo == true)
+
+        let restored = makeController()
+        XCTAssertEqual(restored.notebook.tabs.map(\.id), [second, third, first])
+        XCTAssertEqual(restored.notebook.selectedID, third)
+        XCTAssertEqual(try editor(in: restored).string, "当前内容")
+    }
+
+    func testDraggingAtTabBarEdgeScrollsAndDroppingOutsideCancels() throws {
+        let controller = makeController()
+        let first = controller.notebook.selectedID
+        for _ in 0..<12 { XCTAssertTrue(controller.addTab()) }
+        XCTAssertTrue(controller.selectTab(first))
+        controller.showAndFocus()
+        let tabs = tabViews(in: controller)
+        let source = try XCTUnwrap(tabs.first)
+        let scroll = try XCTUnwrap(source.enclosingScrollView as? OverlayScrollView)
+        let viewport = scroll.contentView
+        let edge = viewport.convert(NSPoint(x: viewport.bounds.maxX - 2, y: viewport.bounds.midY), to: nil)
+        let start = nameCenter(of: source)
+        try sendMouse(.leftMouseDown, at: start, in: source)
+        try sendMouse(.leftMouseDragged, at: edge, in: source)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertGreaterThan(scroll.offset, 0)
+        try sendMouse(.leftMouseUp, at: NSPoint(x: edge.x, y: edge.y - 60), in: source)
+        XCTAssertEqual(controller.notebook.tabs.map(\.id), tabs.map(\.id))
+        XCTAssertEqual(source.alphaValue, 1)
+        XCTAssertFalse(source.nameButton.isHidden)
     }
 
     func testDeleteWaitsForConfirmationAndCancelPreservesContent() throws {
@@ -247,9 +303,10 @@ final class NoteTabTests: XCTestCase {
         try editor(in: controller).insertText("尚未保存的文本", replacementRange: NSRange(location: 0, length: 0))
         XCTAssertFalse(controller.selectTab(first))
         XCTAssertFalse(controller.addTab())
+        XCTAssertFalse(controller.moveTab(first, to: 1))
         XCTAssertFalse(controller.closeTab(current, confirmed: true))
         XCTAssertEqual(controller.notebook.selectedID, current)
-        XCTAssertEqual(controller.notebook.tabs.count, 2)
+        XCTAssertEqual(controller.notebook.tabs.map(\.id), [first, current])
         XCTAssertEqual(try editor(in: controller).string, "尚未保存的文本")
     }
 
@@ -264,6 +321,35 @@ final class NoteTabTests: XCTestCase {
         XCTAssertFalse(controller.renameTab(controller.notebook.selectedID, to: "new"))
         XCTAssertTrue(controller.flushSave())
         XCTAssertEqual(try Data(contentsOf: notebookStore.fileURL), corrupt)
+    }
+
+    private func nameCenter(of tab: NoteTabView) -> NSPoint {
+        tab.convert(NSPoint(x: tab.nameButton.frame.midX, y: tab.nameButton.frame.midY), to: nil)
+    }
+
+    private func clickName(of tab: NoteTabView) throws {
+        let point = nameCenter(of: tab)
+        try sendMouse(.leftMouseDown, at: point, in: tab)
+        try sendMouse(.leftMouseUp, at: point, in: tab)
+    }
+
+    private func dragName(of tab: NoteTabView, to point: NSPoint) throws {
+        try sendMouse(.leftMouseDown, at: nameCenter(of: tab), in: tab)
+        try sendMouse(.leftMouseDragged, at: point, in: tab)
+        try sendMouse(.leftMouseUp, at: point, in: tab)
+    }
+
+    private func sendMouse(_ type: NSEvent.EventType, at point: NSPoint, in tab: NoteTabView) throws {
+        let window = try XCTUnwrap(tab.window)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        if type == .leftMouseDown {
+            let root = try XCTUnwrap(window.contentView)
+            let hit = root.hitTest(try XCTUnwrap(root.superview).convert(point, from: nil))
+            XCTAssertTrue(hit === tab, "Expected the tab at \(point), got \(String(describing: hit))")
+        }
+        window.sendEvent(event)
     }
 
     private func makeController(frameName: String = "ScratchpadTests-\(UUID().uuidString)") -> NoteWindowController {

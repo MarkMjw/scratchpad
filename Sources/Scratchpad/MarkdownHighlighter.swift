@@ -12,7 +12,7 @@ final class MarkdownHighlighter {
     private let codeHighlighter: CodeHighlighter
     private let rules: [(NSRegularExpression, Kind)]
     private let inlineCode = try! NSRegularExpression(pattern: #"(?<![\\`])(`+)(?!`)[^\r\n]+?\1(?!`)"#)
-    private let fenceStart = try! NSRegularExpression(pattern: #"^ {0,3}(`{3,}|~{3,})"#)
+    private static let fenceStart = try! NSRegularExpression(pattern: #"^ {0,3}(`{3,}|~{3,})"#)
 
     init(theme: EditorTheme = .solarizedLight) {
         self.theme = theme
@@ -38,7 +38,7 @@ final class MarkdownHighlighter {
         for key in [NSAttributedString.Key.foregroundColor, .backgroundColor] {
             layout.removeTemporaryAttribute(key, forCharacterRange: full)
         }
-        let blocks = fencedBlocks(in: text)
+        let blocks = Self.fencedBlocks(in: text)
         let fences = blocks.map(\.range)
         let inline = inlineCode.matches(in: view.string, range: full).map(\.range).filter {
             range in !fences.contains { NSIntersectionRange($0, range).length > 0 }
@@ -79,16 +79,25 @@ final class MarkdownHighlighter {
         view.needsDisplay = true
     }
 
-    private func fencedBlocks(in text: NSString) -> [FencedBlock] {
+    static func containsFencedCode(at location: Int, in text: NSString, from start: Int = 0,
+                                   indentation: Int = 0) -> Bool {
+        fencedBlocks(in: text, from: start, through: location, indentation: indentation)
+            .contains { NSLocationInRange(location, $0.range) }
+    }
+
+    private static func fencedBlocks(in text: NSString, from start: Int = 0, through limit: Int = Int.max,
+                                     indentation: Int = 0) -> [FencedBlock] {
         var result: [FencedBlock] = []
         var opening: (location: Int, contentStart: Int, character: Character, count: Int, language: String)?
-        var location = 0
-        while location < text.length {
+        let indent = "^ {\(indentation),\(indentation + 3)}"
+        let fenceStart = indentation == 0 ? Self.fenceStart : try! NSRegularExpression(pattern: indent + #"(`{3,}|~{3,})"#)
+        var location = start
+        while location < text.length, location <= limit {
             let lineRange = text.lineRange(for: NSRange(location: location, length: 0))
             let line = text.substring(with: lineRange).trimmingCharacters(in: .newlines)
             let full = NSRange(location: 0, length: (line as NSString).length)
             if let start = opening {
-                let pattern = "^ {0,3}" + NSRegularExpression.escapedPattern(for: String(start.character)) +
+                let pattern = indent + NSRegularExpression.escapedPattern(for: String(start.character)) +
                     "{\(start.count),}[ \\t]*$"
                 if let regex = try? NSRegularExpression(pattern: pattern), regex.firstMatch(in: line, range: full) != nil {
                     result.append(FencedBlock(
@@ -108,8 +117,8 @@ final class MarkdownHighlighter {
         }
         if let start = opening {
             result.append(FencedBlock(
-                range: NSRange(location: start.location, length: text.length - start.location),
-                contentRange: NSRange(location: start.contentStart, length: text.length - start.contentStart),
+                range: NSRange(location: start.location, length: location - start.location),
+                contentRange: NSRange(location: start.contentStart, length: location - start.contentStart),
                 language: start.language
             ))
         }

@@ -13,7 +13,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var activeSession: NoteEditorSession { sessions[notebook.selectedID]! }
     private var editor: NoteTextView { activeSession.editor }
     private let editorHost = NSView()
-    private let tabStrip = NSStackView()
+    private let tabStrip = NoteTabStrip(frame: .zero)
     private let tabScroll = OverlayScrollView(orientation: .horizontal)
     private let addButton = NSButton(title: "+", target: nil, action: nil)
     private let saveLabel = NSTextField(labelWithString: "已保存")
@@ -83,6 +83,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc func hide() {
+        tabStrip.cancelDrag()
         window?.makeFirstResponder(editor) // Finish any inline rename before saving.
         flushSave()
         window?.orderOut(nil)
@@ -172,6 +173,23 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updated.tabs[index].name = trimmed
         guard persist(updated) else { return false }
         rebuildTabs()
+        return true
+    }
+
+    @discardableResult
+    func moveTab(_ id: UUID, to index: Int) -> Bool {
+        guard canEdit, notebook.tabs.indices.contains(index),
+              let previous = notebook.tabs.firstIndex(where: { $0.id == id }), previous != index else { return false }
+        window?.makeFirstResponder(editor)
+        guard flushSave() else { return false }
+        var updated = notebook
+        let tab = updated.tabs.remove(at: previous)
+        updated.tabs.insert(tab, at: index)
+        guard persist(updated) else { return false }
+        let offset = tabScroll.offset
+        rebuildTabs()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        tabScroll.scroll(to: offset)
         return true
     }
 
@@ -272,6 +290,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func rebuildTabs() {
+        tabStrip.cancelDrag()
         tabStrip.arrangedSubviews.forEach {
             tabStrip.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -297,6 +316,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         tabStrip.alignment = .centerY
         tabStrip.spacing = 0
         tabStrip.translatesAutoresizingMaskIntoConstraints = false
+        tabStrip.onMove = { [weak self] id, index in self?.moveTab(id, to: index) }
         tabScroll.documentView = tabStrip
         tabScroll.drawsBackground = false
         addButton.target = self

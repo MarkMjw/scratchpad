@@ -29,6 +29,31 @@ final class NoteTextView: NSTextView {
         typingAttributes = Self.bodyAttributes
     }
 
+    override func insertNewline(_ sender: Any?) {
+        let selection = selectedRange()
+        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, selection.length == 0,
+              let edit = MarkdownListEdit.forReturn(in: string as NSString, at: selection.location),
+              let storage = textStorage, let first = edit.replacements.first, let last = edit.replacements.last else {
+            super.insertNewline(sender)
+            return
+        }
+
+        let range = NSRange(location: first.range.location, length: NSMaxRange(last.range) - first.range.location)
+        let replacement = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+        for (part, text) in edit.replacements.reversed() {
+            let local = NSRange(location: part.location - range.location, length: part.length)
+            replacement.replaceCharacters(in: local, with: NSAttributedString(string: text, attributes: Self.bodyAttributes))
+        }
+
+        breakUndoCoalescing()
+        guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+        storage.replaceCharacters(in: range, with: replacement)
+        setSelectedRange(NSRange(location: edit.cursor, length: 0))
+        didChangeText()
+        breakUndoCoalescing()
+        scrollRangeToVisible(selectedRange())
+    }
+
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         let images = [UTType.jpeg, .heic, .gif, .bmp, .webP].map { NSPasteboard.PasteboardType($0.identifier) }
         var seen = Set<NSPasteboard.PasteboardType>()

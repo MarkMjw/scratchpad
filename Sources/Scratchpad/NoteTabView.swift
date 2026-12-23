@@ -5,6 +5,7 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
     let nameButton: NSButton
     let closeButton = NSButton()
     let showsSeparator: Bool
+    private let isSelected: Bool
     private let separator = CALayer()
     private let nameField = NSTextField()
     private let onSelect: () -> Bool
@@ -12,12 +13,15 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
     private let onClose: () -> Void
     private var isRenaming = false
     private var tracking: NSTrackingArea?
+    private var mouseDownPoint: NSPoint?
+    private var isDragging = false
     private(set) var isHovered = false
 
     init(id: UUID, name: String, selected: Bool, showsSeparator: Bool = false, onSelect: @escaping () -> Bool,
          onRename: @escaping (String) -> Bool, onClose: @escaping () -> Void) {
         self.id = id
         self.showsSeparator = showsSeparator
+        isSelected = selected
         self.onSelect = onSelect
         self.onRename = onRename
         self.onClose = onClose
@@ -35,7 +39,7 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
         nameButton.alignment = .center
         nameButton.cell?.lineBreakMode = .byTruncatingTail
         nameButton.contentTintColor = theme.text
-        nameButton.toolTip = "点击名称编辑；点击 tab 空白处切换"
+        toolTip = selected ? "点击名称编辑，拖动调整顺序" : "点击切换，拖动调整顺序"
         nameButton.setAccessibilityLabel("Tab 名称：\(name)")
         nameField.stringValue = name
         nameField.font = .systemFont(ofSize: 12)
@@ -112,14 +116,48 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
         closeButton.isHidden = !hovered
     }
 
-    override func mouseDown(with event: NSEvent) { _ = onSelect() }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        // Keep the button action for keyboard and accessibility, and track mouse gestures on the whole tab.
+        return hit === nameButton ? self : hit
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = event.locationInWindow
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = mouseDownPoint else { return }
+        let point = event.locationInWindow
+        guard isDragging || hypot(point.x - start.x, point.y - start.y) >= 5 else { return }
+        isDragging = true
+        (superview as? NoteTabStrip)?.updateDrag(from: self, at: point)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let start = mouseDownPoint else { return }
+        mouseDownPoint = nil
+        let point = event.locationInWindow
+        if isDragging {
+            isDragging = false
+            (superview as? NoteTabStrip)?.finishDrag(from: self, at: point)
+        } else if visibleRect.contains(convert(point, from: nil)) {
+            if !nameButton.isHidden, nameButton.frame.contains(convert(start, from: nil)),
+               nameButton.frame.contains(convert(point, from: nil)) {
+                editName()
+            } else {
+                _ = onSelect()
+            }
+        }
+    }
 
     @objc func editName() {
-        // Selection can rebuild the strip; begin editing on the replacement view.
-        let strip = superview
-        guard onSelect() else { return }
-        let current = strip?.subviews.compactMap { $0 as? NoteTabView }.first { $0.id == id } ?? self
-        current.beginRenaming()
+        guard onSelect(), isSelected else { return }
+        beginRenaming()
     }
 
     func beginRenaming() {
