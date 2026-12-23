@@ -34,13 +34,13 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
         nameButton.target = self
         nameButton.action = #selector(editName)
         nameButton.isBordered = false
-        let font = NSFont.systemFont(ofSize: 12, weight: selected ? .bold : .regular)
-        nameButton.font = font
+        let sizingFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        nameButton.font = selected ? sizingFont : .systemFont(ofSize: 12, weight: .light)
         nameButton.alignment = .center
         nameButton.cell?.lineBreakMode = .byTruncatingTail
-        nameButton.contentTintColor = theme.text
+        nameButton.contentTintColor = selected ? theme.selectedTabText : theme.text
         toolTip = selected ? "点击名称编辑，拖动调整顺序" : "点击切换，拖动调整顺序"
-        nameButton.setAccessibilityLabel("Tab 名称：\(name)")
+        nameButton.setAccessibilityLabel(selected ? "当前 tab \(name)" : "Tab \(name)")
         nameField.stringValue = name
         nameField.font = .systemFont(ofSize: 12)
         nameField.delegate = self
@@ -59,7 +59,7 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        let nameWidth = min(160, max(24, ceil((name as NSString).size(withAttributes: [.font: font]).width) + 4))
+        let nameWidth = min(160, max(24, ceil((name as NSString).size(withAttributes: [.font: sizingFont]).width) + 4))
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 26),
             // Reserve the X and its gap on both sides to keep the name centered.
@@ -112,7 +112,8 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
 
     private func updateHover(_ hovered: Bool) {
         isHovered = hovered
-        layer?.backgroundColor = (hovered ? EditorTheme.solarizedLight.chrome : .clear).cgColor
+        let theme = EditorTheme.solarizedLight
+        layer?.backgroundColor = (hovered && !isSelected ? theme.chrome : .clear).cgColor
         closeButton.isHidden = !hovered
     }
 

@@ -7,6 +7,9 @@ swift build -c release
 bin_dir="$(swift build -c release --show-bin-path)"
 app_dir="$project_dir/dist/Scratchpad.app"
 mkdir -p "$app_dir/Contents/MacOS"
+mermaid_dir="$app_dir/Contents/Resources/Mermaid"
+mkdir -p "$mermaid_dir"
+cp "$project_dir/Sources/Scratchpad/Mermaid/mermaid.min.js" "$project_dir/Sources/Scratchpad/Mermaid/LICENSE" "$mermaid_dir/"
 # Rename the new binary into place so a running app keeps its executable intact.
 binary_tmp="$(mktemp "$app_dir/Contents/MacOS/.Scratchpad.XXXXXX")"
 cp "$bin_dir/Scratchpad" "$binary_tmp"

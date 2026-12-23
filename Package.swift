@@ -7,7 +7,7 @@ let package = Package(
     products: [.executable(name: "Scratchpad", targets: ["Scratchpad"])],
     targets: [
         .target(name: "ScratchpadCore"),
-        .executableTarget(name: "Scratchpad", dependencies: ["ScratchpadCore"]),
+        .executableTarget(name: "Scratchpad", dependencies: ["ScratchpadCore"], resources: [.copy("Mermaid")]),
         .testTarget(name: "ScratchpadCoreTests", dependencies: ["ScratchpadCore"]),
         .testTarget(name: "ScratchpadEditorTests", dependencies: ["Scratchpad"])
     ]

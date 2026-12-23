@@ -34,7 +34,7 @@ final class NoteTextViewTests: XCTestCase {
     func testReturnSplitsItemAndRenumbersOnlyTheContinuousRun() {
         editor.string = "8. 排查😀日志\n9. 验证\n   - 子项\n\n10. 收尾\n15. 手写跳号\n16. 后续\n\n1. 另一段"
         pressReturn(at: ("8. 排查😀" as NSString).length)
-        XCTAssertEqual(editor.string, "8. 排查😀\n9. 日志\n10. 验证\n   - 子项\n\n11. 收尾\n15. 手写跳号\n16. 后续\n\n1. 另一段")
+        XCTAssertEqual(editor.string, "8. 排查😀\n9. 日志\n10. 验证\n    - 子项\n\n11. 收尾\n15. 手写跳号\n16. 后续\n\n1. 另一段")
         XCTAssertEqual(editor.selectedRange().location, ("8. 排查😀\n9. " as NSString).length)
     }
 
@@ -42,6 +42,89 @@ final class NoteTextViewTests: XCTestCase {
         editor.string = "1. outer\n    1. child\n    2. sibling\n2. outer sibling"
         pressReturn(at: ("1. outer\n    1. child" as NSString).length)
         XCTAssertEqual(editor.string, "1. outer\n    1. child\n    2. \n    3. sibling\n2. outer sibling")
+    }
+
+    func testReturnOnEmptyMiddleItemInsertsANewNumberButEmptyTailExits() {
+        editor.string = "1. 父项\n   2. \n   3. 后续\n2. 下一项"
+        pressReturn(at: ("1. 父项\n   2. " as NSString).length)
+        XCTAssertEqual(editor.string, "1. 父项\n   2. \n   3. \n   4. 后续\n2. 下一项")
+        XCTAssertEqual(editor.selectedRange().location, ("1. 父项\n   2. \n   3. " as NSString).length)
+
+        editor.string = "1. 父项\n   1. 子项\n   2.\n2. 下一项"
+        pressReturn(at: ("1. 父项\n   1. 子项\n   2." as NSString).length)
+        XCTAssertEqual(editor.string, "1. 父项\n   1. 子项\n\n2. 下一项")
+    }
+
+    func testDeleteEmptyOrderedItemCompactsOnlyContinuousSiblings() {
+        editor.string = "2. 上一项\n3. \n4. xxx\n5. 后续\n8. 手写跳号\n9. 保留"
+        let cursor = ("2. 上一项\n3. " as NSString).length
+        editor.setSelectedRange(NSRange(location: cursor, length: 0))
+        editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(editor.string, "2. 上一项\n3. xxx\n4. 后续\n8. 手写跳号\n9. 保留")
+        XCTAssertEqual(editor.selectedRange().location, ("2. 上一项\n" as NSString).length)
+
+        editor.string = "3. \n4. xxx"
+        editor.setSelectedRange(NSRange(location: 1, length: 1))
+        editor.deleteBackward(nil)
+        XCTAssertEqual(editor.string, "3 \n4. xxx")
+
+        editor.string = "3. \n4. xxx"
+        editor.setSelectedRange(NSRange(location: 0, length: 3))
+        editor.deleteForward(nil)
+        XCTAssertEqual(editor.string, "3. xxx")
+    }
+
+    func testTabAndShiftTabMoveItemBetweenNumberingLevels() {
+        editor.string = "2. 父项\n3. \n4. 后续"
+        let cursor = ("2. 父项\n3. " as NSString).length
+        editor.setSelectedRange(NSRange(location: cursor, length: 0))
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(editor.string, "2. 父项\n   1. \n3. 后续")
+        XCTAssertEqual(editor.selectedRange().location, cursor + 3)
+        editor.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        XCTAssertEqual(editor.string, "2. 父项\n3. \n4. 后续")
+        XCTAssertEqual(editor.selectedRange().location, cursor)
+    }
+
+    func testTabUsesExistingChildNumberAndMovesOwnChildren() {
+        editor.string = "1. 父项\n   1. 子项\n      1. 孙项\n   2. 子项\n2. 移动😀\n   - 附注\n3. 后续"
+        let cursor = (editor.string as NSString).range(of: "😀").location
+        editor.setSelectedRange(NSRange(location: cursor, length: 0))
+        editor.insertTab(nil)
+        XCTAssertEqual(editor.string, "1. 父项\n   1. 子项\n      1. 孙项\n   2. 子项\n   3. 移动😀\n      - 附注\n2. 后续")
+        XCTAssertEqual(editor.selectedRange().location, cursor + 3)
+    }
+
+    func testOutdentingMiddleChildPreservesOtherChildrenAttachmentsAndUndo() throws {
+        let window = NSWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = editor
+        let attachment = NSTextAttachment(fileWrapper: FileWrapper(regularFileWithContents: try makePNG()))
+        let note = NSMutableAttributedString(string: "1. parent\r\n   1. ")
+        note.append(NSAttributedString(attachment: attachment))
+        note.append(NSAttributedString(string: "\r\n   2. sibling"))
+        editor.textStorage?.setAttributedString(note)
+        let original = editor.string
+        let imageIndex = (original as NSString).range(of: "\u{FFFC}").location
+        editor.setSelectedRange(NSRange(location: imageIndex, length: 0))
+        editor.insertBacktab(nil)
+        let expected = "1. parent\r\n   1. sibling\r\n2. \u{FFFC}"
+        let movedIndex = (expected as NSString).range(of: "\u{FFFC}").location
+        XCTAssertEqual(editor.string, expected)
+        XCTAssertEqual(editor.selectedRange().location, movedIndex)
+        XCTAssertTrue(editor.textStorage?.attribute(.attachment, at: movedIndex, effectiveRange: nil) as? NSTextAttachment === attachment)
+        let undo = try XCTUnwrap(editor.undoManager)
+        undo.undo()
+        XCTAssertEqual(editor.string, original)
+        undo.redo()
+        XCTAssertEqual(editor.string, expected)
+        window.contentView = nil
+    }
+
+    func testListIndentShortcutsIgnoreFencedCode() {
+        let source = "1. outer\n    ```swift\n    1. literal\n    2. literal\n    ```" as NSString
+        let location = source.range(of: "2. literal").location
+        XCTAssertNil(MarkdownListEdit.forIndent(in: source, at: location))
+        XCTAssertNil(MarkdownListEdit.forOutdent(in: source, at: location))
     }
 
     func testReturnAndRenumberUndoTogetherWithAttachmentsIntact() throws {

@@ -18,6 +18,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let addButton = NSButton(title: "+", target: nil, action: nil)
     private let saveLabel = NSTextField(labelWithString: "已保存")
     private let hideButton = NSButton()
+    private let previewButton = NSButton(title: "预览当前图", target: nil, action: nil)
+    private var diagramPreview: MermaidPreview?
     private let theme = EditorTheme.solarizedLight
     private let frameAutosaveName: NSWindow.FrameAutosaveName
     private var shortcut: KeyboardShortcut
@@ -64,7 +66,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func handleShortcut() {
         guard let window else { return }
-        switch WindowAction.forShortcut(isVisible: window.isVisible, isKeyWindow: NSApp.isActive && window.isKeyWindow) {
+        let isFocused = NSApp.isActive && (window.isKeyWindow || diagramPreview?.window.isKeyWindow == true)
+        switch WindowAction.forShortcut(isVisible: window.isVisible, isKeyWindow: isFocused) {
         case .hide: hide()
         case .showAndFocus: showAndFocus()
         }
@@ -84,6 +87,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     @objc func hide() {
         tabStrip.cancelDrag()
+        if let preview = diagramPreview, preview.window.isVisible { preview.window.close() }
         window?.makeFirstResponder(editor) // Finish any inline rename before saving.
         flushSave()
         window?.orderOut(nil)
@@ -101,6 +105,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func textDidChange(_ notification: Notification) {
+        updatePreviewButton()
         guard canEdit else { return }
         isDirty = true
         saveLabel.stringValue = "保存中…"
@@ -109,6 +114,31 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             self?.flushSave()
         }
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updatePreviewButton()
+    }
+
+    private func currentMermaidBlock() -> MarkdownHighlighter.FencedBlock? {
+        guard let editor = sessions[notebook.selectedID]?.editor else { return nil }
+        return MarkdownHighlighter.mermaidBlock(in: editor.string as NSString, at: editor.selectedRange().location)
+    }
+
+    private func updatePreviewButton() {
+        let canPreview = currentMermaidBlock() != nil
+        previewButton.isEnabled = canPreview
+        previewButton.contentTintColor = canPreview ? theme.blue : theme.muted
+    }
+
+    @objc private func previewMermaid() {
+        guard let window, window.attachedSheet == nil, let block = currentMermaidBlock(),
+              let storage = editor.textStorage else { return }
+        let preview = diagramPreview ?? MermaidPreview()
+        diagramPreview = preview
+        preview.follow(block, in: storage)
+        preview.show(beside: window)
+        window.makeFirstResponder(editor)
     }
 
     @discardableResult
@@ -213,6 +243,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         var updated = notebook
         updated.removeTab(id: id)
         guard persist(updated) else { return false }
+        if let storage = sessions[id]?.editor.textStorage, diagramPreview?.isFollowing(storage) == true {
+            diagramPreview?.window.close()
+        }
         sessions.removeValue(forKey: id)
         rebuildTabs()
         displaySelectedTab()
@@ -279,6 +312,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         window?.contentView?.layoutSubtreeIfNeeded()
         window?.makeFirstResponder(editor)
         editor.fitImagesToWidth()
+        updatePreviewButton()
         if let scrollOrigin, let container = editor.textContainer {
             editor.layoutManager?.ensureLayout(for: container)
             activeSession.scroll.contentView.scroll(to: scrollOrigin)
@@ -353,6 +387,15 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         hideButton.font = .systemFont(ofSize: 11)
         hideButton.contentTintColor = theme.secondary
         hideButton.toolTip = "隐藏窗口，笔记会自动保存"
+        previewButton.target = self
+        previewButton.action = #selector(previewMermaid)
+        previewButton.bezelStyle = .inline
+        previewButton.isBordered = false
+        previewButton.font = .systemFont(ofSize: 11)
+        previewButton.toolTip = "将光标放在 Mermaid 代码块里 · ⌥⌘M"
+        previewButton.keyEquivalent = "m"
+        previewButton.keyEquivalentModifierMask = [.option, .command]
+        previewButton.isEnabled = false
         saveLabel.font = .systemFont(ofSize: 11)
         if canEdit { saveLabel.textColor = theme.secondary }
         let hint = NSTextField(labelWithString: "⌘V 贴图 · 始终置顶")
@@ -360,7 +403,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         hint.textColor = theme.secondary
         let dot = NSTextField(labelWithString: "·")
         dot.textColor = theme.muted
-        let footer = NSStackView(views: [saveLabel, NSView(), hideButton, dot, hint])
+        let footer = NSStackView(views: [saveLabel, NSView(), previewButton, hideButton, dot, hint])
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 8

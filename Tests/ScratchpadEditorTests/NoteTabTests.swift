@@ -234,15 +234,17 @@ final class NoteTabTests: XCTestCase {
         )
     }
 
-    func testTabsUseBoldSelectionAndOnlyShowBackgroundAndCloseOnHover() throws {
+    func testTabsKeepSelectionVisibleAndOnlyShowCloseOnHover() throws {
         let controller = makeController()
         let first = controller.notebook.selectedID
         XCTAssertTrue(controller.addTab())
         let tabs = tabViews(in: controller)
         let selected = try XCTUnwrap(tabs.first { $0.id == controller.notebook.selectedID })
         let inactive = try XCTUnwrap(tabs.first { $0.id == first })
-        XCTAssertTrue(NSFontManager.shared.traits(of: try XCTUnwrap(selected.nameButton.font)).contains(.boldFontMask))
-        XCTAssertFalse(NSFontManager.shared.traits(of: try XCTUnwrap(inactive.nameButton.font)).contains(.boldFontMask))
+        let theme = EditorTheme.solarizedLight
+        XCTAssertEqual(selected.nameButton.contentTintColor, theme.selectedTabText)
+        XCTAssertEqual(selected.nameButton.font, .systemFont(ofSize: 12, weight: .semibold))
+        XCTAssertEqual(inactive.nameButton.font, .systemFont(ofSize: 12, weight: .light))
         let entered = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
             modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
         let exited = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero,
@@ -253,10 +255,11 @@ final class NoteTabTests: XCTestCase {
             let nameFrame = tab.nameButton.frame
             XCTAssertTrue(tab.closeButton.isHidden)
             XCTAssertEqual(tab.nameButton.frame.midX, tab.bounds.midX, accuracy: 0.5)
-            XCTAssertEqual(tab.layer?.backgroundColor, NSColor.clear.cgColor)
+            let idle = NSColor.clear
+            XCTAssertEqual(tab.layer?.backgroundColor, idle.cgColor)
             tab.mouseEntered(with: entered)
             XCTAssertFalse(tab.closeButton.isHidden)
-            XCTAssertEqual(tab.layer?.backgroundColor, EditorTheme.solarizedLight.chrome.cgColor)
+            XCTAssertEqual(tab.layer?.backgroundColor, (tab === selected ? idle : theme.chrome).cgColor)
             XCTAssertEqual(tab.frame, frame)
             XCTAssertEqual(tab.nameButton.frame, nameFrame)
             XCTAssertEqual(tab.closeButton.frame.minX - tab.nameButton.frame.maxX, 2, accuracy: 0.5)

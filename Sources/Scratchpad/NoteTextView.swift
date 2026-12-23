@@ -1,13 +1,16 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class NoteTextView: NSTextView {
+final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
     private let tabUndoManager = UndoManager()
     override var undoManager: UndoManager? { tabUndoManager }
     static let bodyFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
     var onPasteError: ((Error) -> Void)?
     private let highlighter = MarkdownHighlighter()
     private var highlightWork: DispatchWorkItem?
+    private var codeBlockStarts: Set<Int> = []
+    private var codeBlockLastLines: Set<NSRange> = []
+    private static let codeBlockSpacing: CGFloat = 8
 
     static var bodyAttributes: [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
@@ -26,32 +29,132 @@ final class NoteTextView: NSTextView {
     func refreshHighlighting() {
         guard !hasMarkedText() else { return }
         highlighter.apply(to: self)
+        updateCodeBlockSpacing()
         typingAttributes = Self.bodyAttributes
     }
 
+    private func updateCodeBlockSpacing() {
+        guard let layout = layoutManager else { return }
+        let text = string as NSString
+        let starts = Set(highlighter.fencedRanges.map(\.location))
+        let lastLines = Set(highlighter.fencedRanges.map { block in
+            text.lineRange(for: NSRange(location: NSMaxRange(block) - 1, length: 0))
+        })
+        let changed = starts.symmetricDifference(codeBlockStarts).map { NSRange(location: $0, length: 1) }
+            + lastLines.symmetricDifference(codeBlockLastLines)
+        codeBlockStarts = starts
+        codeBlockLastLines = lastLines
+        if layout.delegate !== self { layout.delegate = self }
+        if let first = changed.map(\.location).min(), first < text.length,
+           let last = changed.map(NSMaxRange).max() {
+            let affected = NSRange(location: first, length: min(last, text.length) - first)
+            layout.invalidateLayout(forCharacterRange: affected, actualCharacterRange: nil)
+        }
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager, paragraphSpacingBeforeGlyphAt glyphIndex: Int,
+                       withProposedLineFragmentRect rect: NSRect) -> CGFloat {
+        guard !codeBlockStarts.isEmpty else { return 0 }
+        return codeBlockStarts.contains(layoutManager.characterIndexForGlyph(at: glyphIndex)) ? Self.codeBlockSpacing : 0
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager, paragraphSpacingAfterGlyphAt glyphIndex: Int,
+                       withProposedLineFragmentRect rect: NSRect) -> CGFloat {
+        guard !codeBlockLastLines.isEmpty else { return 0 }
+        let character = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        return codeBlockLastLines.contains { NSLocationInRange(character, $0) } ? Self.codeBlockSpacing : 0
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        EditorTheme.solarizedLight.chrome.setFill()
+        for block in codeBlockBackgroundRects() where block.intersects(rect) {
+            block.fill()
+        }
+    }
+
+    func codeBlockBackgroundRects() -> [NSRect] {
+        guard let layout = layoutManager, let container = textContainer else { return [] }
+        let origin = textContainerOrigin
+        let width = bounds.width
+        guard width > 0 else { return [] }
+        let length = textStorage?.length ?? 0
+        return highlighter.fencedRanges.compactMap { range in
+            guard NSMaxRange(range) <= length else { return nil }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { return nil }
+            let block = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            return NSRect(x: bounds.minX, y: block.minY + origin.y - 2, width: width, height: block.height + 4)
+        }
+    }
+
     override func insertNewline(_ sender: Any?) {
-        let selection = selectedRange()
-        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, selection.length == 0,
-              let edit = MarkdownListEdit.forReturn(in: string as NSString, at: selection.location),
-              let storage = textStorage, let first = edit.replacements.first, let last = edit.replacements.last else {
+        if !applyListEdit({ MarkdownListEdit.forReturn(in: $0, at: $1.location) }) {
             super.insertNewline(sender)
-            return
+        }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if !applyListEdit(allowsSelection: true, { MarkdownListEdit.forDeletion(in: $0, selection: $1, backward: true) }) {
+            super.deleteBackward(sender)
+        }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if !applyListEdit(allowsSelection: true, { MarkdownListEdit.forDeletion(in: $0, selection: $1, backward: false) }) {
+            super.deleteForward(sender)
+        }
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if !applyListEdit({ MarkdownListEdit.forIndent(in: $0, at: $1.location) }) {
+            super.insertTab(sender)
+        }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !applyListEdit({ MarkdownListEdit.forOutdent(in: $0, at: $1.location) }) {
+            super.insertBacktab(sender)
+        }
+    }
+
+    private func applyListEdit(allowsSelection: Bool = false, _ makeEdit: (NSString, NSRange) -> MarkdownListEdit?) -> Bool {
+        let selection = selectedRange()
+        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, allowsSelection || selection.length == 0,
+              let storage = textStorage, let edit = makeEdit(string as NSString, selection) else { return false }
+
+        var changes = edit.replacements.map { (range: $0.range, content: listText($0.text)) }
+        if let move = edit.relocation {
+            let copy = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: move.source))
+            for (range, text) in move.changes.reversed() {
+                let local = NSRange(location: range.location - move.source.location, length: range.length)
+                copy.replaceCharacters(in: local, with: listText(text))
+            }
+            copy.insert(listText(move.leadingNewline), at: 0)
+            changes.append((NSRange(location: move.destination, length: 0), copy))
+            changes.sort { ($0.range.location, $0.range.length) < ($1.range.location, $1.range.length) }
         }
 
-        let range = NSRange(location: first.range.location, length: NSMaxRange(last.range) - first.range.location)
+        let start = changes[0].range.location
+        let end = NSMaxRange(changes[changes.count - 1].range)
+        let range = NSRange(location: start, length: end - start)
         let replacement = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
-        for (part, text) in edit.replacements.reversed() {
-            let local = NSRange(location: part.location - range.location, length: part.length)
-            replacement.replaceCharacters(in: local, with: NSAttributedString(string: text, attributes: Self.bodyAttributes))
+        for (part, content) in changes.reversed() {
+            let local = NSRange(location: part.location - start, length: part.length)
+            replacement.replaceCharacters(in: local, with: content)
         }
-
         breakUndoCoalescing()
-        guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+        guard shouldChangeText(in: range, replacementString: replacement.string) else { return true }
         storage.replaceCharacters(in: range, with: replacement)
         setSelectedRange(NSRange(location: edit.cursor, length: 0))
         didChangeText()
         breakUndoCoalescing()
         scrollRangeToVisible(selectedRange())
+        return true
+    }
+
+    private func listText(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: Self.bodyAttributes)
     }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {

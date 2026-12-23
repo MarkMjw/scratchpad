@@ -3,13 +3,16 @@ import AppKit
 final class MarkdownHighlighter {
     private enum Kind { case heading, strong, emphasis, code, quote, marker, link, strike }
     private struct Span { let range: NSRange; let kind: Kind }
-    private struct FencedBlock {
+    struct FencedBlock {
         let range: NSRange
+        let openingMarkerRange: NSRange
         let contentRange: NSRange
         let language: String
+        let isClosed: Bool
     }
     private let theme: EditorTheme
     private let codeHighlighter: CodeHighlighter
+    private(set) var fencedRanges: [NSRange] = []
     private let rules: [(NSRegularExpression, Kind)]
     private let inlineCode = try! NSRegularExpression(pattern: #"(?<![\\`])(`+)(?!`)[^\r\n]+?\1(?!`)"#)
     private static let fenceStart = try! NSRegularExpression(pattern: #"^ {0,3}(`{3,}|~{3,})"#)
@@ -40,6 +43,7 @@ final class MarkdownHighlighter {
         }
         let blocks = Self.fencedBlocks(in: text)
         let fences = blocks.map(\.range)
+        fencedRanges = fences
         let inline = inlineCode.matches(in: view.string, range: full).map(\.range).filter {
             range in !fences.contains { NSIntersectionRange($0, range).length > 0 }
         }
@@ -64,9 +68,9 @@ final class MarkdownHighlighter {
             case .marker, .strike: color = theme.secondary
             }
             layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: span.range)
-            if span.kind == .code {
-                layout.addTemporaryAttribute(.backgroundColor, value: theme.chrome, forCharacterRange: span.range)
-            }
+        }
+        for range in inline {
+            layout.addTemporaryAttribute(.backgroundColor, value: theme.chrome, forCharacterRange: range)
         }
         for block in blocks {
             if codeHighlighter.supports(language: block.language) {
@@ -85,14 +89,25 @@ final class MarkdownHighlighter {
             .contains { NSLocationInRange(location, $0.range) }
     }
 
+    static func mermaidBlock(in text: NSString, at cursor: Int) -> FencedBlock? {
+        guard (0...text.length).contains(cursor),
+              text.range(of: "mermaid", options: .caseInsensitive).location != NSNotFound else { return nil }
+        let blocks = fencedBlocks(in: text, through: cursor, finishEnclosingBlock: true)
+        guard let block = blocks.last, block.language == "mermaid" else { return nil }
+        let atBlockEnd = cursor == text.length && cursor == NSMaxRange(block.range)
+            && (!block.isClosed || text.lineRange(for: NSRange(location: cursor, length: 0)).location < cursor)
+        guard NSLocationInRange(cursor, block.range) || atBlockEnd else { return nil }
+        return block
+    }
+
     private static func fencedBlocks(in text: NSString, from start: Int = 0, through limit: Int = Int.max,
-                                     indentation: Int = 0) -> [FencedBlock] {
+                                     indentation: Int = 0, finishEnclosingBlock: Bool = false) -> [FencedBlock] {
         var result: [FencedBlock] = []
-        var opening: (location: Int, contentStart: Int, character: Character, count: Int, language: String)?
+        var opening: (location: Int, marker: NSRange, contentStart: Int, character: Character, count: Int, language: String)?
         let indent = "^ {\(indentation),\(indentation + 3)}"
         let fenceStart = indentation == 0 ? Self.fenceStart : try! NSRegularExpression(pattern: indent + #"(`{3,}|~{3,})"#)
         var location = start
-        while location < text.length, location <= limit {
+        while location < text.length, location <= limit || (finishEnclosingBlock && opening != nil) {
             let lineRange = text.lineRange(for: NSRange(location: location, length: 0))
             let line = text.substring(with: lineRange).trimmingCharacters(in: .newlines)
             let full = NSRange(location: 0, length: (line as NSString).length)
@@ -102,24 +117,28 @@ final class MarkdownHighlighter {
                 if let regex = try? NSRegularExpression(pattern: pattern), regex.firstMatch(in: line, range: full) != nil {
                     result.append(FencedBlock(
                         range: NSRange(location: start.location, length: NSMaxRange(lineRange) - start.location),
+                        openingMarkerRange: start.marker,
                         contentRange: NSRange(location: start.contentStart, length: lineRange.location - start.contentStart),
-                        language: start.language
+                        language: start.language, isClosed: true
                     ))
                     opening = nil
                 }
             } else if let match = fenceStart.firstMatch(in: line, range: full) {
-                let marker = (line as NSString).substring(with: match.range(at: 1))
+                let markerRange = match.range(at: 1)
+                let marker = (line as NSString).substring(with: markerRange)
                 let info = (line as NSString).substring(from: NSMaxRange(match.range))
                     .trimmingCharacters(in: .whitespaces).components(separatedBy: .whitespaces).first ?? ""
-                opening = (lineRange.location, NSMaxRange(lineRange), marker.first!, marker.count, info.lowercased())
+                let markerInText = NSRange(location: lineRange.location + markerRange.location, length: markerRange.length)
+                opening = (lineRange.location, markerInText, NSMaxRange(lineRange), marker.first!, marker.count, info.lowercased())
             }
             location = NSMaxRange(lineRange)
         }
         if let start = opening {
             result.append(FencedBlock(
                 range: NSRange(location: start.location, length: location - start.location),
+                openingMarkerRange: start.marker,
                 contentRange: NSRange(location: start.contentStart, length: location - start.contentStart),
-                language: start.language
+                language: start.language, isClosed: false
             ))
         }
         return result

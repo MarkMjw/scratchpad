@@ -37,6 +37,34 @@ final class MarkdownHighlighterTests: XCTestCase {
         XCTAssertEqual(color(of: "# heading"), theme.blue)
     }
 
+    func testFencedBackgroundHasPaddingAroundWrappedLines() throws {
+        editor.textContainerInset = NSSize(width: 12, height: 8)
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.textContainer?.containerSize = NSSize(width: 188, height: 400)
+        editor.setFrameSize(NSSize(width: 212, height: 400))
+        let block = "```swift\n" + String(repeating: "line wraps ", count: 12) + "\n```"
+        editor.string = "before\n" + block + "\nafter"
+        editor.normalizeTextStyle()
+        let layout = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        let text = editor.string as NSString
+        func rect(of token: String) -> NSRect {
+            let glyphs = layout.glyphRange(forCharacterRange: text.range(of: token), actualCharacterRange: nil)
+            return layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        }
+        let tight = rect(of: block)
+        let padded = try XCTUnwrap(editor.codeBlockBackgroundRects().first)
+        XCTAssertEqual(editor.codeBlockBackgroundRects().count, 1)
+        XCTAssertEqual(padded.minX, editor.bounds.minX)
+        XCTAssertEqual(padded.maxX, editor.bounds.maxX)
+        XCTAssertEqual(padded.minY, tight.minY - 2, accuracy: 0.5)
+        XCTAssertEqual(padded.maxY, tight.maxY + 2, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(padded.minY - rect(of: "before").maxY, 4)
+        XCTAssertGreaterThanOrEqual(rect(of: "after").minY - padded.maxY, 4)
+        XCTAssertNil(layout.temporaryAttributes(atCharacterIndex: text.range(of: block).location, effectiveRange: nil)[.backgroundColor])
+    }
+
     func testUnfinishedFenceHighlightsToEndAndRemovalClearsOldColor() throws {
         editor.string = "~~~\n**literal**"
         editor.refreshHighlighting()
