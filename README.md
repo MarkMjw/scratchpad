@@ -1,87 +1,31 @@
-# scratchpad
+# Scratchpad · macOS Menu Bar Notepad
 
-一个 macOS 菜单栏笔记工具，默认按 `Shift + Command + D` 唤出置顶笔记窗口。点击菜单栏图标 →“设置…”可录入并保存新的快捷键。
+[简体中文](README.cn.md)
 
-## 已实现的交互
+Scratchpad is a macOS menu bar notepad for quick notes. A global keyboard shortcut brings up an always-on-top window for writing Markdown and pasting screenshots while you work in other apps.
 
-| 当前窗口状态 | 按全局快捷键（默认 `⇧⌘D`）后 |
-| --- | --- |
-| 隐藏 | 显示并将输入焦点放到编辑器 |
-| 可见，但焦点在其他应用 | 将窗口带到前面并聚焦，保留光标位置 |
-| 可见且有焦点 | 保存并隐藏 |
+## Features
 
-- 窗口始终浮在普通应用窗口上方，失去焦点后继续显示。
-- 顶部 tab 栏默认显示 `default` 和 `+`。选中项使用半粗的深蓝文字，未选中项使用细字重。名称始终居中，两侧对称预留空间。鼠标移入时显示 `×`，未选中的 tab 同时显示悬停背景。切换和悬停时名称位置及 tab 宽度均不变化。tab 之间直接绘制 1 px 细线，不占额外间隔。tab 与 `+` 同行对齐，顶部区域高 35 pt。点击 `+` 创建空白 tab 并切换过去。单击未选中的 tab 切换到对应笔记，单击已选中 tab 的名称进入编辑，回车或移开焦点保存，`Esc` 取消，空名称保留原名。
-- 按住 tab 左右拖动调整顺序，蓝线指示落位位置，靠近 tab 栏两侧时自动横向滚动。松开鼠标保存新顺序，拖出 tab 栏后松手会取消。重启后恢复排序。
-- 点击 tab 的 `×` 弹出“取消 / 确认”，确认后删除该 tab 及其内容；删除最后一个 tab 后自动创建空白 `default`。各 tab 的文本、图片、光标、滚动位置和撤销记录独立；重启后恢复名称、内容及上次选中的 tab。
-- 编辑区使用 4 pt 的细滚动条，tab 栏使用 3 pt 的横向细滚动条；停止滚动且鼠标移出滚动条区域后 800 ms 自动隐藏，悬停和拖动期间保持显示。由应用控制显隐，不受系统滚动条显示偏好影响。tab 栏下方固定预留 6 pt 的空间，溢出时不挤压 26 pt 高的 tab；触控板横向滑动或鼠标滚轮均可滚动 tab。编辑区左右边距 12 pt、上下边距 8 pt。
-- 移动、缩放、隐藏和退出时保存窗口大小与位置，重启时恢复。
-- Markdown 按原文编辑并显示语法高亮。代码块背景横向贴齐编辑区两边，上下增加与周围正文的间距，自动换行的代码也包含在同一背景内。`#`、`**` 等字符保持可见，不自动转换为富文本。不自动替换引号、破折号或拼写。
-- 在有序、无序或任务列表中按回车续写。空项在本层末尾时按回车退出本层列表，中间空项按回车会插入新项。已勾选的任务会续写成未勾选的任务。按退格删除中间的空有序项时，后续连续编号会补位。`Tab` 把当前项移到上一项下面，`Shift+Tab` 退回一层，编号按目标层级接续。自动重编号遇到手写跳号便停止，每次操作可用一次 `⌘Z` 撤销。
-- 将光标放在 `mermaid` 代码围栏内，点击底部「预览当前图」或按 `⌥⌘M`，打开可移动、可缩放的独立窗口，标题栏的红色 `×` 关闭预览。图形默认等比适配窗口。滚轮以鼠标位置为中心缩放，按住左键拖动画布，双击恢复适配。预览固定跟踪打开时的代码块，编辑停顿约 300 ms 后离线刷新，并保留当前缩放和位置。语法错误时保留上一张成功的图并提示。到另一个代码块再次打开预览即可切换，图形恢复适配，笔记继续保存 Mermaid 源码。
-- 当前采用 Solarized Light，编辑区、底部操作栏和设置界面使用统一配色，不随系统切换为深色。配色集中在 `EditorTheme`，为后续主题扩展保留入口；设置界面目前只配置快捷键。
-- `⌘V` 粘贴剪贴板图片、截图或 Finder 中复制的图片文件；图片作为编辑器附件内嵌显示。普通富文本粘贴为纯文本。
-- 输入停止 400 ms 后自动保存，隐藏、切换应用和退出时立即保存。`⌘S` 可手动保存。
-- 窗口标题为 `scratchpad`，底部将“隐藏 + 当前快捷键”与“⌘V 贴图 · 始终置顶”放在一起。
-- 红色关闭按钮和 `⌘W` 只隐藏窗口；使用菜单栏中的“退出 scratchpad”或 `⌘Q` 结束应用。
-- 支持 `⌘Z` 撤销、`⇧⌘Z` 重做和常用剪贴板操作。
+- Organize notes in tabs with Markdown and code syntax highlighting, automatic list continuation, and inline images.
+- Preview Mermaid diagrams in a separate window that updates as you edit and works offline.
+- Save notes automatically to `~/Library/Application Support/Scratchpad/tabs.plist` and restore your tabs and window position on launch.
 
-## 构建与运行
+## Usage
 
-需要 macOS 13+，并安装 Xcode 或包含 macOS SDK 的 Xcode Command Line Tools。Mermaid 13.0.0 浏览器发行文件与 MIT 许可证已随项目提供，构建时无需下载。
+1. Press `Shift + Command + D` to show or focus the notes window. Press it while the window is focused to save and hide it.
+2. Click `+` to add a tab, click the active tab’s name to rename it, or drag tabs to reorder them.
+3. Press `Command + V` to paste an image or screenshot, and `Command + S` to save manually.
+4. Place the cursor inside a fenced `mermaid` code block and press `Option + Command + M` to preview the diagram.
+
+To change the global shortcut, open the Scratchpad menu bar icon and choose **设置…** (Settings). Click the shortcut field, press the new key combination, then click **保存** (Save).
+
+## Build and run
+
+Requires macOS 13 or later and Swift 5.9 or later with the macOS SDK from Xcode or Xcode Command Line Tools.
 
 ```sh
 bash scripts/build-app.sh
 open dist/Scratchpad.app
 ```
 
-构建产物是本机使用的 `.app`，脚本采用 ad-hoc 签名。面向其他用户分发时，需要 Developer ID 签名和公证。
-
-开发及自动化验证：
-
-```sh
-swift build
-swift test
-```
-
-## 技术方案
-
-选择 Swift + AppKit，直接使用原生窗口、文本系统和系统热键 API。Mermaid 预览单独使用 WebKit 运行本地渲染脚本。
-
-- `GlobalHotKey` 使用 Carbon `RegisterEventHotKey` 注册快捷键，默认 `⇧⌘D`，无需辅助功能或输入监控权限。设置界面通过应用内按键监听录入，录入期间暂时释放全局热键，允许重新录入当前组合。保存时先注册新组合，成功后才释放旧组合；冲突时保留旧组合并显示错误。
-- `NoteWindowController` 使用 `NSPanel` 的 `.floating` 层级，关闭 `hidesOnDeactivate`；允许跨 Space 显示，并声明 `fullScreenAuxiliary`。系统安全界面及其他更高层级的窗口不在普通置顶的保证范围内。全屏应用、多屏幕和 Space 的最终表现需在实际桌面环境验收。
-- `NoteTextView` 使用原生 `NSTextView`，图片通过 `NSTextAttachment` 嵌入。开启 `importsGraphics` 并声明图片剪贴板类型，确保图片剪贴板下系统“粘贴”菜单可用；粘贴文本不继承原文格式。
-- `MarkdownHighlighter` 使用 `NSLayoutManager` 临时显示属性着色，不修改原文、保存内容、图片附件或撤销历史；代码围栏内不再匹配普通 Markdown 标记。`CodeHighlighter` 根据围栏的语言标记识别基本关键字、类型、数字、字符串及注释，支持 `c`、`cpp` / `c++`、Swift、JS / TS、Python、JSON、Shell 等常见语言；C / C++ 还识别预处理指令和多行原始字符串。属于基础词法高亮，不进行编译或语义分析；未指定或不认识的语言保留统一代码颜色。
-- `NotebookStore` 将每个 tab 的原文及图片编码为 Flat RTFD，再将 tab 名称、ID、内容和当前选中项一起写入二进制 plist，使用原子替换保存。读取旧版单笔记时通过 `NoteStore` 迁移到 `default`，保留旧文件。
-- 每个 tab 持有独立的 `NoteEditorSession`、文本系统和 `UndoManager`，切换时先保存当前修改。新增、改名、切换和删除只有在写入成功后才更新状态，写入失败时保留当前编辑内容并显示错误。
-- `NoteWindowController` 显式调用 AppKit 的窗口 frame 恢复接口，再注册自动保存，并在移动、缩放、隐藏及退出前保存，避免重启时重新居中。
-
-保存路径：
-
-```text
-~/Library/Application Support/Scratchpad/tabs.plist
-```
-
-旧版 `~/Library/Application Support/Scratchpad/note.rtfd` 在首次读取时迁移到 `default`，首次保存后开始使用 `tabs.plist`，旧文件继续保留。读取失败时禁用编辑和 tab 修改并保留原文件；写入失败时显示红色提示，退出前可返回笔记复制内容。窗口大小和位置由 macOS 用户偏好保存。
-
-快捷键通过应用的 `UserDefaults` 保存。设置界面点击快捷键按钮后按下新组合，至少包含 Command / Option / Control 中的一个修饰键；`Esc` 取消录入。“恢复默认”将草稿设为 `⇧⌘D`，点击“保存”后生效。关闭设置会放弃未保存的草稿。
-
-## 桌面验收
-
-1. 启动后输入 `# 标题`、`**文本**`、代码围栏，确认颜色有变化且字符保持原文。
-2. 用 `⌘V` 粘贴截图，确认图片在编辑区显示；缩小窗口检查图片适配宽度。
-3. 笔记获得焦点时按 `⇧⌘D`，确认窗口隐藏；再次按下，确认窗口显示并可立即输入。
-4. 点击其他应用，确认笔记仍置顶；按 `⇧⌘D`，确认窗口获取焦点且内容、光标位置保持。
-5. 关闭窗口，再用快捷键唤回；退出并重新启动，确认文本及图片恢复。
-6. 在多个 Space、全屏应用、不同显示器上重复第 3、4 步。
-7. 从菜单栏打开“设置…”，录入其他组合并保存，确认底部提示及菜单同步变化、新组合生效、重启后保留。重新录入当前组合，验证录入期间不触发笔记显示 / 隐藏。
-8. 创建多个 tab，分别输入文字和粘贴图片；来回切换，确认内容、光标、滚动位置和撤销互不影响。单击未选中 tab 的名称，确认只切换。再单击当前 tab 的名称，验证回车、移开焦点和 `Esc`。拖动未选中的 tab 调整顺序，确认选中的笔记和光标位置仍在原处，重启后顺序保留。
-9. 点击 tab 的 `×`，先取消再确认；确认取消保留内容、确认删除内容，删除最后一个 tab 后出现空白 `default`。退出重启，确认删除结果及上次选中的 tab 保留。
-10. 输入足够多的行，滚动后将鼠标移开右侧滚动条，确认 800 ms 后隐藏；悬停及滚动时确认滚动条可见。创建超过窗口宽度的 tab，确认下方横向滚动条不覆盖或挤压 tab，鼠标滚轮和拖动滚动条可访问两端的 tab。检查选中项的半粗字形与未选中项的细字重区分明显，`×` 仅在悬停时显示。
-11. 移动和缩放窗口，退出并重启，确认大小和位置恢复；在外接显示器断开后检查窗口仍可见。
-12. 检查空项回车、退格补位、`Tab` 和 `Shift+Tab` 的同层续号，确认手写跳号保留。一次 `⌘Z` 应同时撤销编辑和重编号。检查代码块正常换行，缩窄窗口后背景仍覆盖整个代码块。
-13. 把光标移到 Mermaid 代码块内，从底部打开预览。用滚轮缩放并按住左键平移图形，检查编辑后的离线刷新会保留视野，双击可恢复适配。光标移进别的代码块，预览仍显示原图，再次打开预览时才切换。检查错误提示和红色关闭按钮。
-
-自动化测试覆盖快捷键的三种状态、设置录入与保存、热键冲突回退、Markdown 显示高亮、原文与图片保存恢复、原生图片粘贴菜单、图片撤销和大图适配，以及多 tab 保存、旧笔记迁移、删除确认与取消、独立撤销、窗口 frame 恢复、滚动条空闲隐藏 / 悬停 / 拖动 / 滚轮、tab 溢出布局与悬停样式。全屏应用、多显示器和跨 Space 的行为仍需按以上步骤验收。
-
-已在本机实际桌面验证图片剪贴板下的 `⌘V`、图片自动保存及 `⌘Z` 撤销，以及设置窗口录入、保存新组合后的重新聚焦 / 隐藏 / 显示。验证结束后恢复默认 `⇧⌘D`。C / C++ 多行代码块、原始字符串与 Markdown 原文保持已通过自动化验证。
+The script builds an ad-hoc signed app bundle for local use and includes the Mermaid renderer. Use `swift build` for a development build and `swift test` to run the tests.
