@@ -17,7 +17,7 @@ Scratchpad is a macOS menu bar notepad for quick notes. A global keyboard shortc
 3. Press `Command + V` to paste an image or screenshot, and `Command + S` to save manually.
 4. Place the cursor inside a fenced `mermaid` code block and press `Option + Command + M` to preview the diagram.
 
-To change the global shortcut or appearance, open the Scratchpad menu bar icon. The **主题模式** (Theme Mode) submenu switches directly between **暗黑 / 明亮 / 默认 / 跟随系统** (Dark / Light / Default / Follow System) and remembers the choice; **设置…** (Settings) also exposes the same options. Click the shortcut field, press the new key combination, then click **保存** (Save).
+To change the global shortcut or theme, open **设置** (Settings) from the bottom of the note window, the Scratchpad menu bar icon, or **设置…** (Settings). **主题模式** (Theme Mode) offers **深色 / 浅色 / 护眼 / 跟随系统** (Dark / Light / Eye Care / Follow System) and remembers the choice. Click the shortcut field, press the new key combination, then click **保存** (Save).
 
 ## Build and run
 

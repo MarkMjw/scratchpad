@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: NoteStore(), shortcut: preferences.shortcut, themeMode: themePreferences.mode
         )
         noteWindow = controller
+        controller.onOpenSettings = { [weak self] in self?.showSettings() }
         controller.showAndFocus()
         do {
             hotKey = try GlobalHotKey(shortcut: preferences.shortcut) { [weak self] in self?.noteWindow?.handleShortcut() }

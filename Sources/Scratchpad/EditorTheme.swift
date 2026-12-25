@@ -36,9 +36,19 @@ struct EditorTheme {
         orange: color(0xd8794d), red: color(0xe05a56)
     )
 
+    static let eyeCare = EditorTheme(
+        name: "Eye Care", isDark: false,
+        background: color(0xc7edcc), chrome: color(0xb5e0bd), text: color(0x2d3e32),
+        secondary: color(0x4f6656), muted: color(0x6e8675), blue: color(0x1f6e8c),
+        selectedTabText: color(0x1b5e20),
+        cyan: color(0x1a7f7f), green: color(0x2e7d32), violet: color(0x6a4c93),
+        orange: color(0xa85a00), red: color(0xb3261e)
+    )
+
     static func resolve(mode: ThemeMode, effectiveAppearance: NSAppearance? = NSApp?.effectiveAppearance) -> EditorTheme {
         switch mode {
-        case .light, .default: return .solarizedLight
+        case .light: return .solarizedLight
+        case .eyeCare: return .eyeCare
         case .dark: return .solarizedDark
         case .system:
             return effectiveAppearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -65,7 +75,7 @@ extension ThemeMode {
     var windowAppearance: NSAppearance? {
         switch self {
         case .system: return nil
-        case .light, .default: return NSAppearance(named: .aqua)
+        case .light, .eyeCare: return NSAppearance(named: .aqua)
         case .dark: return NSAppearance(named: .darkAqua)
         }
     }

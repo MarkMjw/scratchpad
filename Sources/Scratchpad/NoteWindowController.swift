@@ -19,7 +19,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let addButton = NSButton(title: "+", target: nil, action: nil)
     private let saveLabel = NSTextField(labelWithString: "已保存")
     private let hideButton = NSButton()
+    private let settingsButton = NSButton(title: "设置", target: nil, action: nil)
     private let previewButton = NSButton(title: "预览当前图", target: nil, action: nil)
+    var onOpenSettings: (() -> Void)?
     private let tabDivider = NSView()
     private let footerDivider = NSView()
     private let hintLabel = NSTextField(labelWithString: "⌘V 贴图 · 始终置顶")
@@ -88,6 +90,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         footerDivider.layer?.backgroundColor = theme.chrome.cgColor
         addButton.contentTintColor = theme.blue
         hideButton.contentTintColor = theme.secondary
+        settingsButton.contentTintColor = theme.secondary
         saveLabel.textColor = saveLabelIsError ? theme.red : theme.secondary
         hintLabel.textColor = theme.secondary
         dotLabel.textColor = theme.muted
@@ -428,6 +431,14 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         hideButton.font = .systemFont(ofSize: 11)
         hideButton.contentTintColor = theme.secondary
         hideButton.toolTip = "隐藏窗口，笔记会自动保存"
+        settingsButton.target = self
+        settingsButton.action = #selector(openSettings)
+        settingsButton.bezelStyle = .inline
+        settingsButton.isBordered = false
+        settingsButton.font = .systemFont(ofSize: 11)
+        settingsButton.contentTintColor = theme.secondary
+        settingsButton.toolTip = "设置全局快捷键与主题模式"
+        settingsButton.setAccessibilityLabel("设置")
         previewButton.target = self
         previewButton.action = #selector(previewMermaid)
         previewButton.bezelStyle = .inline
@@ -442,7 +453,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         hintLabel.font = .systemFont(ofSize: 11)
         hintLabel.textColor = theme.secondary
         dotLabel.textColor = theme.muted
-        let footer = NSStackView(views: [saveLabel, NSView(), previewButton, hideButton, dotLabel, hintLabel])
+        let footer = NSStackView(views: [saveLabel, NSView(), previewButton, hideButton, settingsButton, dotLabel, hintLabel])
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 8
@@ -477,6 +488,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             footer.heightAnchor.constraint(equalToConstant: 16)
         ])
     }
+
+    @objc private func openSettings() { onOpenSettings?() }
 
     private func showError(_ title: String, error: Error) {
         let alert = NSAlert()
