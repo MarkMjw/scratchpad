@@ -254,11 +254,13 @@ final class ThemeSettingsTests: XCTestCase {
         XCTAssertEqual(shortcutCard.frame.height, alwaysOnTopCard.frame.height, accuracy: 0.5)
         controller.selectSection(.appearance)
         let picker = controller.themeTabs
-        XCTAssertEqual(picker.bounds.height, 42, accuracy: 0.5)
-        XCTAssertEqual(picker.layer?.cornerRadius, 21)
+        let appearanceCard = try XCTUnwrap(picker.superview?.superview as? SurfaceView)
+        XCTAssertEqual(appearanceCard.bounds.height, 56, accuracy: 0.5)
+        XCTAssertEqual(picker.bounds.height, 36, accuracy: 0.5)
+        XCTAssertEqual(picker.layer?.cornerRadius, 18)
         let selected = try XCTUnwrap(picker.buttons.first { $0.state == .on })
-        XCTAssertEqual(selected.bounds.height, 36, accuracy: 0.5)
-        XCTAssertEqual(selected.layer?.cornerRadius, 18)
+        XCTAssertEqual(selected.bounds.height, 30, accuracy: 0.5)
+        XCTAssertEqual(selected.layer?.cornerRadius, 15)
         XCTAssertEqual(selected.layer?.backgroundColor, AppTheme.light.tabSelection.cgColor)
     }
 

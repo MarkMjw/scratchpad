@@ -154,7 +154,7 @@ final class ShortcutRecorderButton: NSButton {
 }
 
 final class WindowAppearancePicker: NSView {
-    private static let height: CGFloat = 42
+    private static let height: CGFloat = 36
     private static let inset: CGFloat = 3
 
     let buttons = ThemeMode.allCases.map { NSButton(title: $0.title, target: nil, action: nil) }
@@ -590,7 +590,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func buildAppearancePane() -> NSView {
         let (pane, stack) = makePane(title: SettingsSection.appearance.title)
-        let card = makeCard(makeRow(appearanceLabel, control: themeTabs), height: 68)
+        let card = makeCard(makeRow(appearanceLabel, control: themeTabs), height: 56)
         let description = NSTextField(wrappingLabelWithString: "使用系统、浅色或深色外观。编辑区配色可在「编辑器」中单独选择。")
         description.font = .systemFont(ofSize: 14)
         subtitleLabels.append(description)
