@@ -4,20 +4,19 @@ import UniformTypeIdentifiers
 final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
     private let tabUndoManager = UndoManager()
     override var undoManager: UndoManager? { tabUndoManager }
-    static let bodyFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+    static let bodyFont = NSFont.systemFont(ofSize: MarkdownHighlighter.bodySize)
     var onPasteError: ((Error) -> Void)?
     private var highlighter = MarkdownHighlighter()
     private var highlightWork: DispatchWorkItem?
     private var codeBlockStarts: Set<Int> = []
     private var codeBlockLastLines: Set<NSRange> = []
-    private static let codeBlockSpacing: CGFloat = 8
+    private static let codeBlockSpacing: CGFloat = 10
     var theme: EditorTheme = .solarizedLight {
         didSet { refreshThemeColors() }
     }
-
     static func makeBodyAttributes(for theme: EditorTheme) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 5
+        paragraph.lineSpacing = 6
         return [.font: bodyFont, .foregroundColor: theme.text, .paragraphStyle: paragraph]
     }
 
@@ -35,17 +34,29 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
 
     override func didChangeText() {
         super.didChangeText()
+        enqueueHighlighting()
+    }
+
+    private func enqueueHighlighting() {
         highlightWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.refreshHighlighting() }
         highlightWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
+    override func unmarkText() {
+        super.unmarkText()
+        enqueueHighlighting()
+    }
+
     func refreshHighlighting() {
+        highlightWork?.cancel()
+        highlightWork = nil
         guard !hasMarkedText() else { return }
         highlighter.apply(to: self)
         updateCodeBlockSpacing()
         typingAttributes = bodyAttributes
+        needsDisplay = true
     }
 
     private func updateCodeBlockSpacing() {
@@ -53,7 +64,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         let text = string as NSString
         let starts = Set(highlighter.fencedRanges.map(\.location))
         let lastLines = Set(highlighter.fencedRanges.map { block in
-            text.lineRange(for: NSRange(location: NSMaxRange(block) - 1, length: 0))
+            text.lineRange(for: NSRange(location: max(0, NSMaxRange(block) - 1), length: 0))
         })
         let changed = starts.symmetricDifference(codeBlockStarts).map { NSRange(location: $0, length: 1) }
             + lastLines.symmetricDifference(codeBlockLastLines)
@@ -82,16 +93,17 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        theme.chrome.setFill()
+        theme.codeBackground.setFill()
         for block in codeBlockBackgroundRects() where block.intersects(rect) {
-            block.fill()
+            NSBezierPath(roundedRect: block, xRadius: 6, yRadius: 6).fill()
         }
     }
 
     func codeBlockBackgroundRects() -> [NSRect] {
         guard let layout = layoutManager, let container = textContainer else { return [] }
         let origin = textContainerOrigin
-        let width = bounds.width
+        let inset = max(0, origin.x - 10)
+        let width = bounds.width - inset * 2
         guard width > 0 else { return [] }
         let length = textStorage?.length ?? 0
         return highlighter.fencedRanges.compactMap { range in
@@ -99,7 +111,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             guard glyphs.length > 0 else { return nil }
             let block = layout.boundingRect(forGlyphRange: glyphs, in: container)
-            return NSRect(x: bounds.minX, y: block.minY + origin.y - 2, width: width, height: block.height + 4)
+            return NSRect(x: bounds.minX + inset, y: block.minY + origin.y - 2, width: width, height: block.height + 4)
         }
     }
 
@@ -172,10 +184,12 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         NSAttributedString(string: text, attributes: bodyAttributes)
     }
 
+    private static let legacyRTFD = NSPasteboard.PasteboardType("NeXT RTFD pasteboard type")
+
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         let images = [UTType.jpeg, .heic, .gif, .bmp, .webP].map { NSPasteboard.PasteboardType($0.identifier) }
         var seen = Set<NSPasteboard.PasteboardType>()
-        return ([.rtfd, .png, .tiff, .fileURL, .string] + images + super.readablePasteboardTypes).filter {
+        return ([.rtfd, Self.legacyRTFD, .png, .tiff, .fileURL, .string] + images + super.readablePasteboardTypes).filter {
             seen.insert($0).inserted
         }
     }
@@ -188,7 +202,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         guard isEditable else { return }
         do {
             // Preserve image attachments when copying a selection from this editor.
-            if let data = pasteboard.data(forType: .rtfd),
+            if let data = pasteboard.data(forType: .rtfd) ?? pasteboard.data(forType: Self.legacyRTFD),
                let source = try? NSAttributedString(
                    data: data, options: [.documentType: NSAttributedString.DocumentType.rtfd],
                    documentAttributes: nil
@@ -198,14 +212,24 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
                 source.enumerateAttribute(.attachment, in: NSRange(location: 0, length: source.length)) {
                     value, range, _ in
                     guard let attachment = value as? NSTextAttachment,
-                          let bytes = attachment.fileWrapper?.regularFileContents,
-                          NSImage(data: bytes) != nil else { return }
+                          attachment.noteImage != nil else { return }
                     content.addAttribute(.attachment, value: attachment, range: range)
                     hasImage = true
                 }
                 if hasImage {
                     replaceSelection(with: content)
                     fitImagesToWidth()
+                    return
+                }
+            }
+            // Finder can include a TIFF file icon alongside the original image URL.
+            if let urls = pasteboard.readObjects(forClasses: [NSURL.self],
+                                                  options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+                for url in urls {
+                    guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
+                          type.conforms(to: .image),
+                          let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { continue }
+                    try insertImage(image, originalPNG: type.conforms(to: .png) ? data : nil)
                     return
                 }
             }
@@ -225,11 +249,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
                     return
                 }
             }
-            // Finder's “Copy” puts an image file URL on the clipboard.
-            if let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
-               let url = urls.first, url.isFileURL,
-               let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType,
-               type.conforms(to: .image), let image = NSImage(contentsOf: url) {
+            if let image = NSImage(pasteboard: pasteboard) {
                 try insertImage(image)
                 return
             }
@@ -260,10 +280,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         let wrapper = FileWrapper(regularFileWithContents: png)
         wrapper.preferredFilename = "image-\(UUID().uuidString).png"
         let attachment = NSTextAttachment(fileWrapper: wrapper)
-        let size = image.size
-        let maxWidth = max(120, (textContainer?.containerSize.width ?? 480) - 10)
-        let scale = min(1, maxWidth / max(1, size.width))
-        attachment.bounds = NSRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        _ = fitImage(attachment, image: image, to: imageWidth)
         let content = NSMutableAttributedString(attachment: attachment)
         content.addAttributes(bodyAttributes, range: NSRange(location: 0, length: content.length))
         replaceSelection(with: content)
@@ -287,31 +304,56 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         refreshHighlighting()
     }
 
+    func contentForSaving() -> NSAttributedString? {
+        guard let textStorage else { return nil }
+        let content = NSMutableAttributedString(attributedString: textStorage)
+        content.addAttribute(.font, value: Self.bodyFont, range: NSRange(location: 0, length: content.length))
+        return content
+    }
+
+    private var imageWidth: CGFloat {
+        max(1, (textContainer?.containerSize.width ?? 480) - 10)
+    }
+
     func fitImagesToWidth() {
         guard let textStorage else { return }
-        let width = max(120, (textContainer?.containerSize.width ?? 480) - 10)
-        var boundsChanged = false
+        let width = imageWidth
         textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) {
-            value, _, _ in
+            value, range, _ in
             guard let attachment = value as? NSTextAttachment,
-                  let data = attachment.fileWrapper?.regularFileContents,
-                  let image = NSImage(data: data) else { return }
-            let scale = min(1, width / max(1, image.size.width))
-            let bounds = NSRect(
-                x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale
-            )
-            if attachment.bounds != bounds {
-                attachment.bounds = bounds
-                boundsChanged = true
-            }
+                  let image = attachment.noteImage,
+                  fitImage(attachment, image: image, to: width) else { return }
+            layoutManager?.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+            layoutManager?.invalidateDisplay(forCharacterRange: range)
         }
-        if boundsChanged {
-            layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage.length), actualCharacterRange: nil)
-        }
+    }
+
+    private func fitImage(_ attachment: NSTextAttachment, image: NSImage, to width: CGFloat) -> Bool {
+        let scale = min(1, width / max(1, image.size.width))
+        let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        let bounds = NSRect(origin: .zero, size: size)
+        if attachment.bounds == bounds, attachment.attachmentCell is NoteImageCell { return false }
+        attachment.bounds = bounds
+        let displayImage = image.copy() as? NSImage ?? image
+        displayImage.size = size
+        // TextKit 1 draws the cell. Setting NSTextAttachment.image would discard the saved file wrapper.
+        attachment.attachmentCell = NoteImageCell(imageCell: displayImage)
+        return true
     }
 
     private enum ImageError: LocalizedError {
         case encodingFailed
         var errorDescription: String? { "图片无法转换为 PNG，请重新复制后粘贴。" }
+    }
+}
+
+private final class NoteImageCell: NSTextAttachmentCell {}
+
+extension NSTextAttachment {
+    var noteImage: NSImage? {
+        if let data = fileWrapper?.regularFileContents ?? contents, let decoded = NSImage(data: data) {
+            return decoded
+        }
+        return image ?? (attachmentCell as? NSTextAttachmentCell)?.image
     }
 }

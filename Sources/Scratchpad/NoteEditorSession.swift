@@ -7,8 +7,9 @@ final class NoteEditorSession {
     var savedScrollOrigin: NSPoint?
 
     init(content: NSAttributedString, theme: EditorTheme = .solarizedLight,
-         delegate: NSTextViewDelegate, onPasteError: @escaping (Error) -> Void) {
-        scroll.theme = theme
+         delegate: NSTextViewDelegate?, onPasteError: @escaping (Error) -> Void) {
+        scroll.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        scroll.indicatorColor = theme.secondary
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
         scroll.backgroundColor = theme.background
@@ -35,7 +36,7 @@ final class NoteEditorSession {
         editor.autoresizingMask = [.width]
         editor.minSize = .zero
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.textContainerInset = NSSize(width: 12, height: 8)
+        editor.textContainerInset = NSSize(width: 28, height: 18)
         editor.textContainer?.lineFragmentPadding = 0
         editor.textContainer?.widthTracksTextView = true
         editor.textContainer?.containerSize = NSSize(width: 580, height: CGFloat.greatestFiniteMagnitude)
@@ -43,22 +44,24 @@ final class NoteEditorSession {
         editor.backgroundColor = theme.background
         editor.textColor = theme.text
         editor.insertionPointColor = theme.text
-        editor.selectedTextAttributes = [.backgroundColor: theme.chrome, .foregroundColor: theme.text]
+        editor.selectedTextAttributes = [.backgroundColor: theme.selection, .foregroundColor: theme.text]
         editor.typingAttributes = editor.bodyAttributes
         editor.onPasteError = onPasteError
         scroll.documentView = editor
         editor.textStorage?.setAttributedString(content)
         editor.normalizeTextStyle()
+        editor.fitImagesToWidth()
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
     }
 
     func apply(theme: EditorTheme) {
-        scroll.theme = theme
+        scroll.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        scroll.indicatorColor = theme.secondary
         scroll.backgroundColor = theme.background
         editor.backgroundColor = theme.background
         editor.textColor = theme.text
         editor.insertionPointColor = theme.text
-        editor.selectedTextAttributes = [.backgroundColor: theme.chrome, .foregroundColor: theme.text]
+        editor.selectedTextAttributes = [.backgroundColor: theme.selection, .foregroundColor: theme.text]
         editor.theme = theme
     }
 }

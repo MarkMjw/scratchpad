@@ -8,8 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private let preferences = ShortcutPreferences()
     private let themePreferences = ThemePreferences()
+    private let editorPreferences = EditorPreferences()
+    private let noteWindowPreferences = NoteWindowPreferences()
     private var showMenuItem: NSMenuItem?
     private var themeMenuItems: [NSMenuItem] = []
+    private var markdownThemeMenuItems: [NSMenuItem] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = themePreferences.mode.windowAppearance
@@ -20,13 +23,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupApplicationMenu()
         setupStatusItem()
         let controller = NoteWindowController(
-            store: NoteStore(), shortcut: preferences.shortcut, themeMode: themePreferences.mode
+            store: NoteStore(), shortcut: preferences.shortcut, themeMode: themePreferences.mode,
+            markdownThemeID: editorPreferences.markdownTheme,
+            alwaysOnTop: noteWindowPreferences.alwaysOnTop
         )
         noteWindow = controller
         controller.onOpenSettings = { [weak self] in self?.showSettings() }
         controller.showAndFocus()
         do {
-            hotKey = try GlobalHotKey(shortcut: preferences.shortcut) { [weak self] in self?.noteWindow?.handleShortcut() }
+            hotKey = try GlobalHotKey(shortcut: preferences.shortcut) { [weak self] in self?.toggleNote() }
         } catch {
             let alert = NSAlert()
             alert.messageText = "全局快捷键不可用"
@@ -44,7 +49,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillResignActive(_ notification: Notification) { noteWindow?.flushSave() }
 
-    @objc private func showNote() { noteWindow?.showAndFocus() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showNote()
+        return false
+    }
+
+    @objc private func showNote() {
+        settingsWindow?.window?.performClose(nil)
+        noteWindow?.showAndFocus()
+    }
+
+    @objc private func toggleNote() {
+        if settingsWindow?.window?.isVisible == true {
+            showNote()
+        } else {
+            noteWindow?.handleShortcut()
+        }
+    }
 
     @objc func newTabFromMenu() {
         guard let noteWindow else { return }
@@ -55,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func systemThemeDidChange() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.themePreferences.mode == .system else { return }
-            self.applyThemeMode(.system, save: false)
+            self.applyThemeMode(self.themePreferences.mode, save: false)
         }
     }
 
@@ -80,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func makeThemeMenu() -> NSMenu {
-        let menu = NSMenu(title: "主题模式")
+        let menu = NSMenu(title: "应用外观")
         for mode in ThemeMode.allCases {
             let item = NSMenuItem(title: mode.title, action: #selector(selectThemeFromMenu(_:)), keyEquivalent: "")
             item.representedObject = mode.rawValue
@@ -92,10 +113,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
+    private func applyMarkdownTheme(_ id: MarkdownThemeID, save: Bool = true) {
+        if save { editorPreferences.markdownTheme = id }
+        noteWindow?.updateMarkdownTheme(id)
+        settingsWindow?.updateMarkdownTheme(id)
+        syncMarkdownThemeMenuStates(id)
+    }
+
+    @objc func selectMarkdownThemeFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let id = MarkdownThemeID(rawValue: raw) else { return }
+        applyMarkdownTheme(id)
+    }
+
+    private func syncMarkdownThemeMenuStates(_ id: MarkdownThemeID) {
+        for item in markdownThemeMenuItems {
+            item.state = item.representedObject as? String == id.rawValue ? .on : .off
+        }
+    }
+
+    func makeMarkdownThemeMenu() -> NSMenu {
+        let menu = MarkdownTheme.makeMenu(target: self, action: #selector(selectMarkdownThemeFromMenu(_:)))
+        markdownThemeMenuItems.append(contentsOf: menu.items.filter { $0.representedObject != nil })
+        syncMarkdownThemeMenuStates(editorPreferences.markdownTheme)
+        return menu
+    }
+
     @objc private func showSettings() {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(
                 themeMode: themePreferences.mode,
+                markdownTheme: editorPreferences.markdownTheme,
                 onRecordingChange: { [weak self] recording in
                     guard let self else { return }
                     if recording { self.hotKey?.suspend() }
@@ -105,16 +153,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 },
                 onSave: { [weak self] shortcut in try self?.applyShortcut(shortcut) },
-                onThemeChange: { [weak self] mode in self?.applyThemeMode(mode) }
+                onThemeChange: { [weak self] mode in self?.applyThemeMode(mode) },
+                onMarkdownThemeChange: { [weak self] id in self?.applyMarkdownTheme(id) },
+                onAlwaysOnTopChange: { [weak self] enabled in
+                    self?.noteWindowPreferences.alwaysOnTop = enabled
+                    self?.noteWindow?.updateAlwaysOnTop(enabled: enabled)
+                    if !enabled { self?.showNote() }
+                }
             )
         }
-        settingsWindow?.show(shortcut: preferences.shortcut, themeMode: themePreferences.mode)
+        settingsWindow?.show(shortcut: preferences.shortcut, themeMode: themePreferences.mode,
+                             markdownTheme: editorPreferences.markdownTheme,
+                             alwaysOnTop: noteWindowPreferences.alwaysOnTop)
     }
 
     private func applyShortcut(_ shortcut: KeyboardShortcut) throws {
         if let hotKey { try hotKey.update(to: shortcut) }
         else {
-            hotKey = try GlobalHotKey(shortcut: shortcut) { [weak self] in self?.noteWindow?.handleShortcut() }
+            hotKey = try GlobalHotKey(shortcut: shortcut) { [weak self] in self?.toggleNote() }
         }
         try preferences.save(shortcut)
         noteWindow?.updateShortcut(shortcut)
@@ -128,9 +184,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show.target = self
         showMenuItem = show
         menu.addItem(show)
-        let theme = NSMenuItem(title: "主题模式", action: nil, keyEquivalent: "")
+        let theme = NSMenuItem(title: "应用外观", action: nil, keyEquivalent: "")
         theme.submenu = makeThemeMenu()
         menu.addItem(theme)
+        let markdownTheme = NSMenuItem(title: "编辑器配色", action: nil, keyEquivalent: "")
+        markdownTheme.submenu = makeMarkdownThemeMenu()
+        menu.addItem(markdownTheme)
         let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -141,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "scratchpad")
+        item.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "scratchpad")
         item.button?.toolTip = "scratchpad · \(preferences.shortcut.display)"
         item.menu = makeStatusMenu()
         statusItem = item
@@ -161,11 +220,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let settingsItem = NSMenuItem()
         let settingsMenu = NSMenu(title: "设置")
-        let themeItem = NSMenuItem(title: "主题模式", action: nil, keyEquivalent: "")
+        let themeItem = NSMenuItem(title: "应用外观", action: nil, keyEquivalent: "")
         themeItem.submenu = makeThemeMenu()
         settingsMenu.addItem(themeItem)
+        let markdownThemeItem = NSMenuItem(title: "编辑器配色", action: nil, keyEquivalent: "")
+        markdownThemeItem.submenu = makeMarkdownThemeMenu()
+        settingsMenu.addItem(markdownThemeItem)
         settingsMenu.addItem(.separator())
-        let settings = NSMenuItem(title: "快捷键与外观…", action: #selector(showSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         settingsMenu.addItem(settings)
         settingsItem.submenu = settingsMenu
@@ -184,9 +246,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let editItem = NSMenuItem()
         let editMenu = NSMenu(title: "编辑")
+        let undo = NSMenuItem(title: "撤销", action: #selector(undoEditing(_:)), keyEquivalent: "z")
+        undo.target = self
+        editMenu.addItem(undo)
+        let redo = NSMenuItem(title: "重做", action: #selector(redoEditing(_:)), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.target = self
+        editMenu.addItem(redo)
         for (title, action, key) in [
-            ("撤销", Selector(("undo:")), "z"),
-            ("重做", Selector(("redo:")), "Z"),
             ("剪切", #selector(NSText.cut(_:)), "x"),
             ("复制", #selector(NSText.copy(_:)), "c"),
             ("粘贴", #selector(NSText.paste(_:)), "v"),
@@ -197,5 +264,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editItem.submenu = editMenu
         menu.addItem(editItem)
         return menu
+    }
+
+    private var activeUndoManager: UndoManager? {
+        NSApp.keyWindow?.firstResponder?.undoManager
+    }
+
+    @objc func undoEditing(_ sender: Any?) { activeUndoManager?.undo() }
+    @objc func redoEditing(_ sender: Any?) { activeUndoManager?.redo() }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undoEditing(_:)): return activeUndoManager?.canUndo == true
+        case #selector(redoEditing(_:)): return activeUndoManager?.canRedo == true
+        default: return true
+        }
     }
 }
