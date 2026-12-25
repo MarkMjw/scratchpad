@@ -1,0 +1,98 @@
+import AppKit
+import ScratchpadCore
+import XCTest
+@testable import Scratchpad
+
+final class ThemeSettingsTests: XCTestCase {
+    private var directory: URL!
+    private var store: NoteStore!
+    private var frameNames: Set<String> = []
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        store = NoteStore(directory: directory)
+    }
+
+    override func tearDownWithError() throws {
+        frameNames.forEach { NSWindow.removeFrame(usingName: $0) }
+        if let directory, FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    func testDarkModeColorsEditorChromeAndSwitchesLive() throws {
+        let controller = makeController(themeMode: .dark)
+        controller.showAndFocus()
+        let window = try XCTUnwrap(controller.window)
+        let root = try XCTUnwrap(window.contentView)
+        root.layoutSubtreeIfNeeded()
+        let editor = try XCTUnwrap(descendants(of: root).compactMap { $0 as? NoteTextView }.first)
+        XCTAssertEqual(window.appearance?.name, .darkAqua)
+        XCTAssertEqual(window.backgroundColor, EditorTheme.solarizedDark.background)
+        XCTAssertEqual(editor.backgroundColor, EditorTheme.solarizedDark.background)
+        XCTAssertEqual(editor.textColor, EditorTheme.solarizedDark.text)
+        XCTAssertEqual(root.layer?.backgroundColor, EditorTheme.solarizedDark.background.cgColor)
+
+        editor.string = "# 标题"
+        editor.normalizeTextStyle()
+        editor.refreshHighlighting()
+        let darkHeading = try XCTUnwrap(editor.layoutManager?.temporaryAttributes(
+            atCharacterIndex: 0, effectiveRange: nil)[.foregroundColor] as? NSColor)
+        XCTAssertEqual(darkHeading, EditorTheme.solarizedDark.blue)
+
+        controller.updateTheme(mode: .light)
+        root.layoutSubtreeIfNeeded()
+        let updated = try XCTUnwrap(descendants(of: root).compactMap { $0 as? NoteTextView }.first)
+        XCTAssertTrue(updated === editor)
+        XCTAssertEqual(window.appearance?.name, .aqua)
+        XCTAssertEqual(window.backgroundColor, EditorTheme.solarizedLight.background)
+        XCTAssertEqual(updated.backgroundColor, EditorTheme.solarizedLight.background)
+        XCTAssertEqual(updated.textColor, EditorTheme.solarizedLight.text)
+        XCTAssertEqual(root.layer?.backgroundColor, EditorTheme.solarizedLight.background.cgColor)
+        let lightHeading = try XCTUnwrap(updated.layoutManager?.temporaryAttributes(
+            atCharacterIndex: 0, effectiveRange: nil)[.foregroundColor] as? NSColor)
+        XCTAssertEqual(lightHeading, EditorTheme.solarizedLight.blue)
+    }
+
+    func testSettingsThemePickerNotifiesAndRefreshesWindow() throws {
+        var selected: [ThemeMode] = []
+        let controller = SettingsWindowController(
+            themeMode: .light,
+            onRecordingChange: { _ in },
+            onSave: { _ in },
+            onThemeChange: { selected.append($0) }
+        )
+        let window = try XCTUnwrap(controller.window)
+        XCTAssertEqual(controller.themePicker.numberOfItems, ThemeMode.allCases.count)
+        XCTAssertEqual(controller.themePicker.titleOfSelectedItem, ThemeMode.light.title)
+        controller.themePicker.selectItem(at: 2)
+        controller.themePicker.sendAction(controller.themePicker.action, to: controller.themePicker.target)
+        XCTAssertEqual(selected, [.dark])
+        XCTAssertEqual(window.appearance?.name, .darkAqua)
+        XCTAssertEqual(window.backgroundColor, EditorTheme.solarizedDark.background)
+        controller.updateTheme(mode: .system)
+        XCTAssertNil(window.appearance)
+    }
+
+    func testFileMenuProvidesCommandTNewTabShortcut() throws {
+        let delegate = AppDelegate()
+        let menu = delegate.makeApplicationMenu()
+        let fileMenu = try XCTUnwrap(menu.items.compactMap(\.submenu).first { $0.title == "文件" })
+        let item = try XCTUnwrap(fileMenu.items.first { $0.title == "新建标签页" })
+        XCTAssertEqual(item.keyEquivalent, "t")
+        XCTAssertEqual(item.keyEquivalentModifierMask, [.command])
+        XCTAssertTrue(item.target === delegate)
+        XCTAssertEqual(item.action, #selector(AppDelegate.newTabFromMenu))
+    }
+
+    private func makeController(themeMode: ThemeMode) -> NoteWindowController {
+        let frameName = "ScratchpadThemeTests-\(UUID().uuidString)"
+        frameNames.insert(frameName)
+        return NoteWindowController(store: store, themeMode: themeMode, frameAutosaveName: frameName)
+    }
+
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+}

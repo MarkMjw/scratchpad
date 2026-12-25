@@ -2,6 +2,9 @@ import AppKit
 
 final class NoteTabStrip: NSStackView {
     var onMove: ((UUID, Int) -> Void)?
+    var theme: EditorTheme = .solarizedLight {
+        didSet { insertionMarker.backgroundColor = theme.blue.cgColor }
+    }
     private weak var draggedTab: NoteTabView?
     private var dragPoint = NSPoint.zero
     private var scrollTimer: Timer?

@@ -62,24 +62,36 @@ final class ShortcutRecorderButton: NSButton {
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let recorder = ShortcutRecorderButton()
+    let themePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let message = NSTextField(wrappingLabelWithString: "点击快捷键后录入新的组合，按 Esc 取消录入。")
-    private let theme: EditorTheme
+    private let shortcutLabel = NSTextField(labelWithString: "全局快捷键")
+    private let appearanceLabel = NSTextField(labelWithString: "外观")
+    private let rootView = NSView()
+    private var theme: EditorTheme
+    private var mode: ThemeMode
     private let onSave: (KeyboardShortcut) throws -> Void
+    private let onThemeChange: ((ThemeMode) -> Void)?
     private let onRecordingChange: (Bool) -> Void
     private var savedShortcut: KeyboardShortcut = .defaultValue
+    private var messageRole: MessageRole = .hint
 
-    init(theme: EditorTheme = .solarizedLight,
+    private enum MessageRole { case hint, error, success }
+
+    init(themeMode: ThemeMode = .system,
          onRecordingChange: @escaping (Bool) -> Void,
-         onSave: @escaping (KeyboardShortcut) throws -> Void) {
-        self.theme = theme
+         onSave: @escaping (KeyboardShortcut) throws -> Void,
+         onThemeChange: ((ThemeMode) -> Void)? = nil) {
+        mode = themeMode
+        theme = EditorTheme.resolve(mode: themeMode)
         self.onSave = onSave
+        self.onThemeChange = onThemeChange
         self.onRecordingChange = onRecordingChange
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 220),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "scratchpad 设置"
         window.level = .floating
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = themeMode.windowAppearance
         window.backgroundColor = theme.background
         window.titlebarAppearsTransparent = true
         window.center()
@@ -87,8 +99,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         buildContent(in: window)
         recorder.onCapture = { [weak self] _ in
-            self?.message.stringValue = "点击“保存”使新的全局快捷键生效。"
-            self?.message.textColor = self?.theme.secondary
+            self?.setMessage("点击“保存”使新的全局快捷键生效。", role: .hint)
         }
         recorder.onRecordingChange = { [weak self] recording in self?.onRecordingChange(recording) }
         recorder.onError = { [weak self] error in self?.showError(error) }
@@ -96,19 +107,32 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(shortcut: KeyboardShortcut) {
+    func show(shortcut: KeyboardShortcut, themeMode: ThemeMode? = nil) {
         recorder.stopRecording()
+        if let themeMode { updateTheme(mode: themeMode) }
         savedShortcut = shortcut
         recorder.shortcut = shortcut
-        message.stringValue = "点击快捷键后录入新的组合，按 Esc 取消录入。"
-        message.textColor = theme.secondary
+        setMessage("点击快捷键后录入新的组合，按 Esc 取消录入。", role: .hint)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func updateTheme(mode: ThemeMode) {
+        self.mode = mode
+        theme = EditorTheme.resolve(mode: mode)
+        window?.appearance = mode.windowAppearance
+        window?.backgroundColor = theme.background
+        rootView.layer?.backgroundColor = theme.background.cgColor
+        shortcutLabel.textColor = theme.text
+        appearanceLabel.textColor = theme.text
+        message.textColor = color(for: messageRole)
+        if let index = ThemeMode.allCases.firstIndex(of: mode), themePicker.numberOfItems > index {
+            themePicker.selectItem(at: index)
+        }
+    }
+
     func showError(_ error: Error) {
-        message.stringValue = error.localizedDescription
-        message.textColor = theme.red
+        setMessage(error.localizedDescription, role: .error)
     }
 
     @objc func saveSettings() {
@@ -116,16 +140,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         do {
             try onSave(recorder.shortcut)
             savedShortcut = recorder.shortcut
-            message.stringValue = "已保存，新快捷键 \(savedShortcut.display) 已生效。"
-            message.textColor = theme.green
+            setMessage("已保存，新快捷键 \(savedShortcut.display) 已生效。", role: .success)
         } catch { showError(error) }
     }
 
     @objc private func restoreDefault() {
         recorder.stopRecording()
         recorder.shortcut = .defaultValue
-        message.stringValue = "默认快捷键为 ⇧⌘D，点击“保存”生效。"
-        message.textColor = theme.secondary
+        setMessage("默认快捷键为 ⇧⌘D，点击“保存”生效。", role: .hint)
+    }
+
+    @objc private func themeChanged() {
+        let index = themePicker.indexOfSelectedItem
+        guard ThemeMode.allCases.indices.contains(index) else { return }
+        let selected = ThemeMode.allCases[index]
+        updateTheme(mode: selected)
+        onThemeChange?(selected)
+    }
+
+    private func setMessage(_ text: String, role: MessageRole) {
+        message.stringValue = text
+        messageRole = role
+        message.textColor = color(for: role)
+    }
+
+    private func color(for role: MessageRole) -> NSColor {
+        switch role {
+        case .hint: return theme.secondary
+        case .error: return theme.red
+        case .success: return theme.green
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -138,20 +182,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { recorder.stopRecording() }
 
     private func buildContent(in window: NSWindow) {
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.backgroundColor = theme.background.cgColor
-        window.contentView = root
-        let label = NSTextField(labelWithString: "全局快捷键")
-        label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = theme.text
-        let row = NSStackView(views: [label, NSView(), recorder])
-        row.orientation = .horizontal
+        rootView.wantsLayer = true
+        rootView.layer?.backgroundColor = theme.background.cgColor
+        window.contentView = rootView
+        shortcutLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        shortcutLabel.textColor = theme.text
+        let shortcutRow = NSStackView(views: [shortcutLabel, NSView(), recorder])
+        shortcutRow.orientation = .horizontal
+        shortcutRow.alignment = .centerY
         recorder.translatesAutoresizingMaskIntoConstraints = false
         recorder.widthAnchor.constraint(equalToConstant: 180).isActive = true
         recorder.heightAnchor.constraint(equalToConstant: 36).isActive = true
+
+        appearanceLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        appearanceLabel.textColor = theme.text
+        let appearanceRow = NSStackView(views: [appearanceLabel, NSView(), themePicker])
+        appearanceRow.orientation = .horizontal
+        appearanceRow.alignment = .centerY
+        themePicker.removeAllItems()
+        themePicker.addItems(withTitles: ThemeMode.allCases.map(\.title))
+        if let index = ThemeMode.allCases.firstIndex(of: mode) { themePicker.selectItem(at: index) }
+        themePicker.target = self
+        themePicker.action = #selector(themeChanged)
+        themePicker.setAccessibilityLabel("主题模式")
+        themePicker.translatesAutoresizingMaskIntoConstraints = false
+        themePicker.widthAnchor.constraint(equalToConstant: 180).isActive = true
+
         message.font = .systemFont(ofSize: 12)
-        message.textColor = theme.secondary
+        message.textColor = color(for: messageRole)
         let reset = NSButton(title: "恢复默认", target: self, action: #selector(restoreDefault))
         reset.bezelStyle = .rounded
         let save = NSButton(title: "保存", target: self, action: #selector(saveSettings))
@@ -159,20 +217,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         save.keyEquivalent = "\r"
         let actions = NSStackView(views: [reset, NSView(), save])
         actions.orientation = .horizontal
-        for view in [row, message, actions] {
+        for view in [shortcutRow, appearanceRow, message, actions] {
             view.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(view)
+            rootView.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: root.topAnchor, constant: 24),
-            row.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-            row.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            message.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 18),
-            message.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            message.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            actions.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            actions.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            actions.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20)
+            shortcutRow.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 24),
+            shortcutRow.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 24),
+            shortcutRow.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -24),
+            appearanceRow.topAnchor.constraint(equalTo: shortcutRow.bottomAnchor, constant: 18),
+            appearanceRow.leadingAnchor.constraint(equalTo: shortcutRow.leadingAnchor),
+            appearanceRow.trailingAnchor.constraint(equalTo: shortcutRow.trailingAnchor),
+            message.topAnchor.constraint(equalTo: appearanceRow.bottomAnchor, constant: 18),
+            message.leadingAnchor.constraint(equalTo: shortcutRow.leadingAnchor),
+            message.trailingAnchor.constraint(equalTo: shortcutRow.trailingAnchor),
+            actions.leadingAnchor.constraint(equalTo: shortcutRow.leadingAnchor),
+            actions.trailingAnchor.constraint(equalTo: shortcutRow.trailingAnchor),
+            actions.bottomAnchor.constraint(equalTo: rootView.bottomAnchor, constant: -20)
         ])
     }
 }

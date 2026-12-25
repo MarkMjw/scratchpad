@@ -6,6 +6,9 @@ final class OverlayScrollView: NSScrollView {
     let orientation: NSLayoutConstraint.Orientation
     let indicator: ScrollIndicator
     var fadeDelay: TimeInterval = 0.8
+    var theme: EditorTheme = .solarizedLight {
+        didSet { indicator.needsDisplay = true }
+    }
     private var hideTimer: Timer?
     private var boundsObserver: NSObjectProtocol?
     private var lastOrigin = NSPoint.zero
@@ -162,7 +165,7 @@ final class ScrollIndicator: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let rect = knobRect
         guard !rect.isEmpty else { return }
-        EditorTheme.solarizedLight.secondary.withAlphaComponent(0.7).setFill()
+        (scrollView?.theme ?? .solarizedLight).secondary.withAlphaComponent(0.7).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
     }
 

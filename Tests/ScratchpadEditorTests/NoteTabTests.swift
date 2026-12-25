@@ -269,6 +269,29 @@ final class NoteTabTests: XCTestCase {
         }
     }
 
+    func testRenameFieldExpandsAndRestoresWidthOnCancel() throws {
+        let controller = makeController()
+        controller.showAndFocus()
+        let id = controller.notebook.selectedID
+        let tab = try XCTUnwrap(tabViews(in: controller).first)
+        let restingTabWidth = tab.frame.width
+        let restingNameWidth = tab.nameButton.frame.width
+        tab.nameButton.performClick(nil)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let field = try XCTUnwrap(descendants(of: tab).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        XCTAssertFalse(field.isHidden)
+        XCTAssertGreaterThanOrEqual(field.frame.width, 200)
+        XCTAssertGreaterThan(field.frame.width, restingNameWidth)
+        XCTAssertGreaterThan(tab.frame.width, restingTabWidth)
+        let fieldEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        fieldEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(field.isHidden)
+        XCTAssertEqual(tab.frame.width, restingTabWidth, accuracy: 0.5)
+        XCTAssertEqual(tab.nameButton.frame.width, restingNameWidth, accuracy: 0.5)
+        XCTAssertEqual(controller.notebook.selectedID, id)
+    }
+
     func testReturnSavesNameAndEscapeCancelsRename() throws {
         let controller = makeController()
         controller.showAndFocus()

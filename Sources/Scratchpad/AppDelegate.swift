@@ -7,12 +7,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var noteWindow: NoteWindowController?
     private var settingsWindow: SettingsWindowController?
     private let preferences = ShortcutPreferences()
+    private let themePreferences = ThemePreferences()
     private var showMenuItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = themePreferences.mode.windowAppearance
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(systemThemeDidChange),
+            name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil
+        )
         setupApplicationMenu()
         setupStatusItem()
-        let controller = NoteWindowController(store: NoteStore(), shortcut: preferences.shortcut)
+        let controller = NoteWindowController(
+            store: NoteStore(), shortcut: preferences.shortcut, themeMode: themePreferences.mode
+        )
         noteWindow = controller
         controller.showAndFocus()
         do {
@@ -36,9 +44,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showNote() { noteWindow?.showAndFocus() }
 
+    @objc func newTabFromMenu() {
+        guard let noteWindow else { return }
+        _ = noteWindow.addTab()
+        noteWindow.showAndFocus()
+    }
+
+    @objc private func systemThemeDidChange() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.themePreferences.mode == .system else { return }
+            self.applyThemeMode(.system, save: false)
+        }
+    }
+
+    private func applyThemeMode(_ mode: ThemeMode, save: Bool = true) {
+        if save { themePreferences.mode = mode }
+        NSApp.appearance = mode.windowAppearance
+        noteWindow?.updateTheme(mode: mode)
+        settingsWindow?.updateTheme(mode: mode)
+    }
+
     @objc private func showSettings() {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(
+                themeMode: themePreferences.mode,
                 onRecordingChange: { [weak self] recording in
                     guard let self else { return }
                     if recording { self.hotKey?.suspend() }
@@ -47,10 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         catch { self.settingsWindow?.showError(error) }
                     }
                 },
-                onSave: { [weak self] shortcut in try self?.applyShortcut(shortcut) }
+                onSave: { [weak self] shortcut in try self?.applyShortcut(shortcut) },
+                onThemeChange: { [weak self] mode in self?.applyThemeMode(mode) }
             )
         }
-        settingsWindow?.show(shortcut: preferences.shortcut)
+        settingsWindow?.show(shortcut: preferences.shortcut, themeMode: themePreferences.mode)
     }
 
     private func applyShortcut(_ shortcut: KeyboardShortcut) throws {
@@ -83,6 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupApplicationMenu() {
+        NSApp.mainMenu = makeApplicationMenu()
+    }
+
+    func makeApplicationMenu() -> NSMenu {
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "scratchpad")
@@ -96,6 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "文件")
+        let newTab = NSMenuItem(title: "新建标签页", action: #selector(newTabFromMenu), keyEquivalent: "t")
+        newTab.keyEquivalentModifierMask = [.command]
+        newTab.target = self
+        fileMenu.addItem(newTab)
         fileMenu.addItem(NSMenuItem(title: "保存", action: #selector(NoteWindowController.saveDocument(_:)), keyEquivalent: "s"))
         fileMenu.addItem(NSMenuItem(title: "隐藏窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         fileItem.submenu = fileMenu
@@ -115,6 +153,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         editItem.submenu = editMenu
         menu.addItem(editItem)
-        NSApp.mainMenu = menu
+        return menu
     }
 }

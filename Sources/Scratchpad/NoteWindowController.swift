@@ -13,25 +13,34 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var activeSession: NoteEditorSession { sessions[notebook.selectedID]! }
     private var editor: NoteTextView { activeSession.editor }
     private let editorHost = NSView()
+    private let rootView = NSView()
     private let tabStrip = NoteTabStrip(frame: .zero)
     private let tabScroll = OverlayScrollView(orientation: .horizontal)
     private let addButton = NSButton(title: "+", target: nil, action: nil)
     private let saveLabel = NSTextField(labelWithString: "已保存")
     private let hideButton = NSButton()
     private let previewButton = NSButton(title: "预览当前图", target: nil, action: nil)
+    private let tabDivider = NSView()
+    private let footerDivider = NSView()
+    private let hintLabel = NSTextField(labelWithString: "⌘V 贴图 · 始终置顶")
+    private let dotLabel = NSTextField(labelWithString: "·")
     private var diagramPreview: MermaidPreview?
-    private let theme = EditorTheme.solarizedLight
+    private var theme: EditorTheme
+    private var themeMode: ThemeMode
     private let frameAutosaveName: NSWindow.FrameAutosaveName
     private var shortcut: KeyboardShortcut
     private var saveTimer: Timer?
     private var isDirty = false
     private var loadError: Error?
     private var canEdit = true
+    private var saveLabelIsError = false
 
-    init(store: NoteStore, shortcut: KeyboardShortcut = .defaultValue,
+    init(store: NoteStore, shortcut: KeyboardShortcut = .defaultValue, themeMode: ThemeMode = .light,
          frameAutosaveName: NSWindow.FrameAutosaveName = "ScratchpadNoteWindow") {
         self.store = NotebookStore(legacyStore: store)
         self.shortcut = shortcut
+        self.themeMode = themeMode
+        theme = EditorTheme.resolve(mode: themeMode)
         self.frameAutosaveName = frameAutosaveName
         let panel = NotePanel(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 700),
@@ -44,7 +53,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 480, height: 300)
-        panel.appearance = NSAppearance(named: .aqua)
+        panel.appearance = themeMode.windowAppearance
         panel.backgroundColor = theme.background
         panel.titlebarAppearsTransparent = true
         if !panel.setFrameUsingName(frameAutosaveName, force: true) { panel.center() }
@@ -62,6 +71,32 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func updateShortcut(_ shortcut: KeyboardShortcut) {
         self.shortcut = shortcut
         hideButton.title = "隐藏 \(shortcut.display)"
+    }
+
+    func updateTheme(mode: ThemeMode) {
+        themeMode = mode
+        applyTheme(EditorTheme.resolve(mode: mode))
+    }
+
+    private func applyTheme(_ newTheme: EditorTheme) {
+        theme = newTheme
+        guard let window else { return }
+        window.appearance = themeMode.windowAppearance
+        window.backgroundColor = theme.background
+        rootView.layer?.backgroundColor = theme.background.cgColor
+        tabDivider.layer?.backgroundColor = theme.chrome.cgColor
+        footerDivider.layer?.backgroundColor = theme.chrome.cgColor
+        addButton.contentTintColor = theme.blue
+        hideButton.contentTintColor = theme.secondary
+        saveLabel.textColor = saveLabelIsError ? theme.red : theme.secondary
+        hintLabel.textColor = theme.secondary
+        dotLabel.textColor = theme.muted
+        tabStrip.theme = theme
+        tabScroll.theme = theme
+        rebuildTabs()
+        for session in sessions.values { session.apply(theme: theme) }
+        updatePreviewButton()
+        diagramPreview?.applyTheme(theme, mode: themeMode)
     }
 
     func handleShortcut() {
@@ -108,6 +143,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updatePreviewButton()
         guard canEdit else { return }
         isDirty = true
+        saveLabelIsError = false
         saveLabel.stringValue = "保存中…"
         saveLabel.textColor = theme.secondary
         saveTimer?.invalidate()
@@ -134,7 +170,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     @objc private func previewMermaid() {
         guard let window, window.attachedSheet == nil, let block = currentMermaidBlock(),
               let storage = editor.textStorage else { return }
-        let preview = diagramPreview ?? MermaidPreview()
+        let preview = diagramPreview ?? MermaidPreview(theme: theme, themeMode: themeMode)
         diagramPreview = preview
         preview.follow(block, in: storage)
         preview.show(beside: window)
@@ -260,6 +296,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             saveLabel.toolTip = store.fileURL.path
         } catch {
             canEdit = false
+            saveLabelIsError = true
             saveLabel.stringValue = "读取失败 · 原文件已保留"
             saveLabel.textColor = theme.red
             loadError = error
@@ -274,11 +311,13 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             }
             notebook = updated
             isDirty = false
+            saveLabelIsError = false
             saveLabel.stringValue = "已保存"
             saveLabel.textColor = theme.secondary
             saveLabel.toolTip = store.fileURL.path
             return true
         } catch {
+            saveLabelIsError = true
             saveLabel.stringValue = "保存失败 · ⌘S 重试"
             saveLabel.textColor = theme.red
             saveLabel.toolTip = error.localizedDescription
@@ -289,7 +328,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func displaySelectedTab() {
         if sessions[notebook.selectedID] == nil {
             let tab = notebook.tabs.first { $0.id == notebook.selectedID }!
-            let session = NoteEditorSession(content: tab.content, delegate: self) { [weak self] error in
+            let session = NoteEditorSession(content: tab.content, theme: theme, delegate: self) { [weak self] error in
                 self?.showError("粘贴图片失败", error: error)
             }
             session.editor.isEditable = canEdit
@@ -331,7 +370,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         for (index, tab) in notebook.tabs.enumerated() {
             let view = NoteTabView(id: tab.id, name: tab.name, selected: tab.id == notebook.selectedID,
-                showsSeparator: index > 0,
+                showsSeparator: index > 0, theme: theme,
                 onSelect: { [weak self] in self?.selectTab(tab.id) ?? false },
                 onRename: { [weak self] name in self?.renameTab(tab.id, to: name) ?? false },
                 onClose: { [weak self] in self?.requestCloseTab(tab.id) })
@@ -341,17 +380,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func buildEditor(in panel: NSPanel) {
-        let root = NSView()
+        let root = rootView
         root.wantsLayer = true
         root.layer?.backgroundColor = theme.background.cgColor
         panel.contentView = root
 
+        tabStrip.theme = theme
         tabStrip.orientation = .horizontal
         tabStrip.alignment = .centerY
         tabStrip.spacing = 0
         tabStrip.translatesAutoresizingMaskIntoConstraints = false
         tabStrip.onMove = { [weak self] id, index in self?.moveTab(id, to: index) }
         tabScroll.documentView = tabStrip
+        tabScroll.theme = theme
         tabScroll.drawsBackground = false
         addButton.target = self
         addButton.action = #selector(addTab)
@@ -397,23 +438,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         previewButton.keyEquivalentModifierMask = [.option, .command]
         previewButton.isEnabled = false
         saveLabel.font = .systemFont(ofSize: 11)
-        if canEdit { saveLabel.textColor = theme.secondary }
-        let hint = NSTextField(labelWithString: "⌘V 贴图 · 始终置顶")
-        hint.font = .systemFont(ofSize: 11)
-        hint.textColor = theme.secondary
-        let dot = NSTextField(labelWithString: "·")
-        dot.textColor = theme.muted
-        let footer = NSStackView(views: [saveLabel, NSView(), previewButton, hideButton, dot, hint])
+        saveLabel.textColor = saveLabelIsError ? theme.red : theme.secondary
+        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.textColor = theme.secondary
+        dotLabel.textColor = theme.muted
+        let footer = NSStackView(views: [saveLabel, NSView(), previewButton, hideButton, dotLabel, hintLabel])
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 8
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = theme.chrome.cgColor
-        let tabDivider = NSView()
-        tabDivider.wantsLayer = true
-        tabDivider.layer?.backgroundColor = theme.chrome.cgColor
-        for view in [tabBar, tabDivider, editorHost, divider, footer] {
+        for view in [tabDivider, footerDivider] {
+            view.wantsLayer = true
+            view.layer?.backgroundColor = theme.chrome.cgColor
+        }
+        for view in [tabBar, tabDivider, editorHost, footerDivider, footer] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -429,11 +466,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             editorHost.topAnchor.constraint(equalTo: tabDivider.bottomAnchor),
             editorHost.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             editorHost.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            editorHost.bottomAnchor.constraint(equalTo: divider.topAnchor),
-            divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-            divider.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
+            editorHost.bottomAnchor.constraint(equalTo: footerDivider.topAnchor),
+            footerDivider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            footerDivider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            footerDivider.heightAnchor.constraint(equalToConstant: 1),
+            footerDivider.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
             footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),

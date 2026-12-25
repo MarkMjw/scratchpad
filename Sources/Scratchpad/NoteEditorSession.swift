@@ -6,12 +6,14 @@ final class NoteEditorSession {
     let scroll = OverlayScrollView(orientation: .vertical)
     var savedScrollOrigin: NSPoint?
 
-    init(content: NSAttributedString, delegate: NSTextViewDelegate, onPasteError: @escaping (Error) -> Void) {
-        let theme = EditorTheme.solarizedLight
+    init(content: NSAttributedString, theme: EditorTheme = .solarizedLight,
+         delegate: NSTextViewDelegate, onPasteError: @escaping (Error) -> Void) {
+        scroll.theme = theme
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
         scroll.backgroundColor = theme.background
 
+        editor.theme = theme
         editor.delegate = delegate
         editor.isRichText = true
         editor.importsGraphics = true
@@ -42,11 +44,21 @@ final class NoteEditorSession {
         editor.textColor = theme.text
         editor.insertionPointColor = theme.text
         editor.selectedTextAttributes = [.backgroundColor: theme.chrome, .foregroundColor: theme.text]
-        editor.typingAttributes = NoteTextView.bodyAttributes
+        editor.typingAttributes = editor.bodyAttributes
         editor.onPasteError = onPasteError
         scroll.documentView = editor
         editor.textStorage?.setAttributedString(content)
         editor.normalizeTextStyle()
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    }
+
+    func apply(theme: EditorTheme) {
+        scroll.theme = theme
+        scroll.backgroundColor = theme.background
+        editor.backgroundColor = theme.background
+        editor.textColor = theme.text
+        editor.insertionPointColor = theme.text
+        editor.selectedTextAttributes = [.backgroundColor: theme.chrome, .foregroundColor: theme.text]
+        editor.theme = theme
     }
 }

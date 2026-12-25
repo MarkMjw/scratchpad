@@ -6,35 +6,41 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
     let closeButton = NSButton()
     let showsSeparator: Bool
     private let isSelected: Bool
+    private let theme: EditorTheme
     private let separator = CALayer()
     private let nameField = NSTextField()
     private let onSelect: () -> Bool
     private let onRename: (String) -> Bool
     private let onClose: () -> Void
+    private let baseNameWidth: CGFloat
+    private var nameWidthConstraint: NSLayoutConstraint!
+    private var tabWidthConstraint: NSLayoutConstraint!
     private var isRenaming = false
     private var tracking: NSTrackingArea?
     private var mouseDownPoint: NSPoint?
     private var isDragging = false
     private(set) var isHovered = false
 
-    init(id: UUID, name: String, selected: Bool, showsSeparator: Bool = false, onSelect: @escaping () -> Bool,
+    init(id: UUID, name: String, selected: Bool, showsSeparator: Bool = false,
+         theme: EditorTheme = .solarizedLight, onSelect: @escaping () -> Bool,
          onRename: @escaping (String) -> Bool, onClose: @escaping () -> Void) {
         self.id = id
         self.showsSeparator = showsSeparator
         isSelected = selected
+        self.theme = theme
         self.onSelect = onSelect
         self.onRename = onRename
         self.onClose = onClose
         nameButton = NSButton(title: name, target: nil, action: nil)
+        let sizingFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        baseNameWidth = min(160, max(24, ceil((name as NSString).size(withAttributes: [.font: sizingFont]).width) + 4))
         super.init(frame: .zero)
-        let theme = EditorTheme.solarizedLight
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         layer?.cornerRadius = 4
         nameButton.target = self
         nameButton.action = #selector(editName)
         nameButton.isBordered = false
-        let sizingFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
         nameButton.font = selected ? sizingFont : .systemFont(ofSize: 12, weight: .light)
         nameButton.alignment = .center
         nameButton.cell?.lineBreakMode = .byTruncatingTail
@@ -43,6 +49,8 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
         nameButton.setAccessibilityLabel(selected ? "当前 tab \(name)" : "Tab \(name)")
         nameField.stringValue = name
         nameField.font = .systemFont(ofSize: 12)
+        nameField.textColor = .labelColor
+        nameField.backgroundColor = .textBackgroundColor
         nameField.delegate = self
         nameField.isHidden = true
         nameField.focusRingType = .none
@@ -59,12 +67,13 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        let nameWidth = min(160, max(24, ceil((name as NSString).size(withAttributes: [.font: sizingFont]).width) + 4))
+        nameWidthConstraint = nameButton.widthAnchor.constraint(equalToConstant: baseNameWidth)
+        tabWidthConstraint = widthAnchor.constraint(equalToConstant: baseNameWidth + 52)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 26),
             // Reserve the X and its gap on both sides to keep the name centered.
-            widthAnchor.constraint(equalToConstant: nameWidth + 52),
-            nameButton.widthAnchor.constraint(equalToConstant: nameWidth),
+            tabWidthConstraint,
+            nameWidthConstraint,
             nameButton.centerXAnchor.constraint(equalTo: centerXAnchor),
             nameButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             nameField.leadingAnchor.constraint(equalTo: nameButton.leadingAnchor),
@@ -112,7 +121,6 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
 
     private func updateHover(_ hovered: Bool) {
         isHovered = hovered
-        let theme = EditorTheme.solarizedLight
         layer?.backgroundColor = (hovered && !isSelected ? theme.chrome : .clear).cgColor
         closeButton.isHidden = !hovered
     }
@@ -165,27 +173,48 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
         isRenaming = true
         nameButton.isHidden = true
         nameField.isHidden = false
+        let width = renameWidth
+        nameWidthConstraint.constant = width
+        tabWidthConstraint.constant = width + 52
+        superview?.layoutSubtreeIfNeeded()
         window?.contentView?.layoutSubtreeIfNeeded()
+        scrollToVisible(bounds)
         nameField.selectText(nil)
+    }
+
+    private var renameWidth: CGFloat {
+        let textWidth = ceil((nameField.stringValue as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12)
+        ]).width)
+        return min(320, max(200, textWidth + 32, baseNameWidth))
+    }
+
+    private func restoreNameWidth() {
+        nameWidthConstraint.constant = baseNameWidth
+        tabWidthConstraint.constant = baseNameWidth + 52
+        superview?.layoutSubtreeIfNeeded()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
         guard isRenaming else { return }
-        isRenaming = false
         let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        nameField.isHidden = true
-        nameButton.isHidden = false
+        finishRenaming()
         if !name.isEmpty, name != nameButton.title { _ = onRename(name) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        finishRenaming()
+        window?.makeFirstResponder(nil)
+        return true
+    }
+
+    private func finishRenaming() {
         isRenaming = false
         nameField.stringValue = nameButton.title
         nameField.isHidden = true
         nameButton.isHidden = false
-        window?.makeFirstResponder(nil)
-        return true
+        restoreNameWidth()
     }
 
     @objc private func closeTab() { onClose() }

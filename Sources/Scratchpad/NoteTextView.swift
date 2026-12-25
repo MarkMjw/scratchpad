@@ -6,16 +6,31 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
     override var undoManager: UndoManager? { tabUndoManager }
     static let bodyFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
     var onPasteError: ((Error) -> Void)?
-    private let highlighter = MarkdownHighlighter()
+    private var highlighter = MarkdownHighlighter()
     private var highlightWork: DispatchWorkItem?
     private var codeBlockStarts: Set<Int> = []
     private var codeBlockLastLines: Set<NSRange> = []
     private static let codeBlockSpacing: CGFloat = 8
+    var theme: EditorTheme = .solarizedLight {
+        didSet { refreshThemeColors() }
+    }
 
-    static var bodyAttributes: [NSAttributedString.Key: Any] {
+    static func makeBodyAttributes(for theme: EditorTheme) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
-        return [.font: bodyFont, .foregroundColor: EditorTheme.solarizedLight.text, .paragraphStyle: paragraph]
+        return [.font: bodyFont, .foregroundColor: theme.text, .paragraphStyle: paragraph]
+    }
+
+    var bodyAttributes: [NSAttributedString.Key: Any] { Self.makeBodyAttributes(for: theme) }
+
+    func refreshThemeColors() {
+        highlighter = MarkdownHighlighter(theme: theme)
+        if let storage = textStorage, storage.length > 0 {
+            storage.addAttributes(bodyAttributes, range: NSRange(location: 0, length: storage.length))
+        }
+        typingAttributes = bodyAttributes
+        refreshHighlighting()
+        needsDisplay = true
     }
 
     override func didChangeText() {
@@ -30,7 +45,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         guard !hasMarkedText() else { return }
         highlighter.apply(to: self)
         updateCodeBlockSpacing()
-        typingAttributes = Self.bodyAttributes
+        typingAttributes = bodyAttributes
     }
 
     private func updateCodeBlockSpacing() {
@@ -67,7 +82,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        EditorTheme.solarizedLight.chrome.setFill()
+        theme.chrome.setFill()
         for block in codeBlockBackgroundRects() where block.intersects(rect) {
             block.fill()
         }
@@ -154,7 +169,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
     }
 
     private func listText(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: Self.bodyAttributes)
+        NSAttributedString(string: text, attributes: bodyAttributes)
     }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -178,7 +193,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
                    data: data, options: [.documentType: NSAttributedString.DocumentType.rtfd],
                    documentAttributes: nil
                ) {
-                let content = NSMutableAttributedString(string: source.string, attributes: Self.bodyAttributes)
+                let content = NSMutableAttributedString(string: source.string, attributes: bodyAttributes)
                 var hasImage = false
                 source.enumerateAttribute(.attachment, in: NSRange(location: 0, length: source.length)) {
                     value, range, _ in
@@ -250,7 +265,7 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         let scale = min(1, maxWidth / max(1, size.width))
         attachment.bounds = NSRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
         let content = NSMutableAttributedString(attachment: attachment)
-        content.addAttributes(Self.bodyAttributes, range: NSRange(location: 0, length: content.length))
+        content.addAttributes(bodyAttributes, range: NSRange(location: 0, length: content.length))
         replaceSelection(with: content)
     }
 
@@ -260,15 +275,15 @@ final class NoteTextView: NSTextView, NSLayoutManagerDelegate {
         textStorage?.replaceCharacters(in: range, with: content)
         setSelectedRange(NSRange(location: range.location + content.length, length: 0))
         didChangeText()
-        typingAttributes = Self.bodyAttributes
+        typingAttributes = bodyAttributes
         refreshHighlighting()
         scrollRangeToVisible(selectedRange())
     }
 
     func normalizeTextStyle() {
         guard let textStorage else { return }
-        textStorage.addAttributes(Self.bodyAttributes, range: NSRange(location: 0, length: textStorage.length))
-        typingAttributes = Self.bodyAttributes
+        textStorage.addAttributes(bodyAttributes, range: NSRange(location: 0, length: textStorage.length))
+        typingAttributes = bodyAttributes
         refreshHighlighting()
     }
 
