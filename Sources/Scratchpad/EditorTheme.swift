@@ -38,7 +38,7 @@ struct EditorTheme {
 
     static func resolve(mode: ThemeMode, effectiveAppearance: NSAppearance? = NSApp?.effectiveAppearance) -> EditorTheme {
         switch mode {
-        case .light: return .solarizedLight
+        case .light, .default: return .solarizedLight
         case .dark: return .solarizedDark
         case .system:
             return effectiveAppearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -65,7 +65,7 @@ extension ThemeMode {
     var windowAppearance: NSAppearance? {
         switch self {
         case .system: return nil
-        case .light: return NSAppearance(named: .aqua)
+        case .light, .default: return NSAppearance(named: .aqua)
         case .dark: return NSAppearance(named: .darkAqua)
         }
     }

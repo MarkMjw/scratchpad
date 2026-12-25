@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = ShortcutPreferences()
     private let themePreferences = ThemePreferences()
     private var showMenuItem: NSMenuItem?
+    private var themeMenuItems: [NSMenuItem] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = themePreferences.mode.windowAppearance
@@ -62,6 +63,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = mode.windowAppearance
         noteWindow?.updateTheme(mode: mode)
         settingsWindow?.updateTheme(mode: mode)
+        syncThemeMenuStates(mode)
+    }
+
+    @objc func selectThemeFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = ThemeMode(rawValue: raw) else { return }
+        applyThemeMode(mode)
+    }
+
+    private func syncThemeMenuStates(_ mode: ThemeMode) {
+        for item in themeMenuItems {
+            item.state = item.representedObject as? String == mode.rawValue ? .on : .off
+        }
+    }
+
+    func makeThemeMenu() -> NSMenu {
+        let menu = NSMenu(title: "主题模式")
+        for mode in ThemeMode.allCases {
+            let item = NSMenuItem(title: mode.title, action: #selector(selectThemeFromMenu(_:)), keyEquivalent: "")
+            item.representedObject = mode.rawValue
+            item.target = self
+            themeMenuItems.append(item)
+            menu.addItem(item)
+        }
+        syncThemeMenuStates(themePreferences.mode)
+        return menu
     }
 
     @objc private func showSettings() {
@@ -94,21 +121,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem?.button?.toolTip = "scratchpad · \(shortcut.display)"
     }
 
-    private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "scratchpad")
-        item.button?.toolTip = "scratchpad · \(preferences.shortcut.display)"
+    func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         let show = NSMenuItem(title: "显示笔记   \(preferences.shortcut.display)", action: #selector(showNote), keyEquivalent: "")
         show.target = self
         showMenuItem = show
         menu.addItem(show)
+        let theme = NSMenuItem(title: "主题模式", action: nil, keyEquivalent: "")
+        theme.submenu = makeThemeMenu()
+        menu.addItem(theme)
         let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "退出 scratchpad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        item.menu = menu
+        return menu
+    }
+
+    private func setupStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "scratchpad")
+        item.button?.toolTip = "scratchpad · \(preferences.shortcut.display)"
+        item.menu = makeStatusMenu()
         statusItem = item
     }
 
@@ -120,13 +154,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "scratchpad")
-        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
-        settings.target = self
-        appMenu.addItem(settings)
-        appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "退出 scratchpad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
         menu.addItem(appItem)
+
+        let settingsItem = NSMenuItem()
+        let settingsMenu = NSMenu(title: "设置")
+        let themeItem = NSMenuItem(title: "主题模式", action: nil, keyEquivalent: "")
+        themeItem.submenu = makeThemeMenu()
+        settingsMenu.addItem(themeItem)
+        settingsMenu.addItem(.separator())
+        let settings = NSMenuItem(title: "快捷键与外观…", action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
+        settingsMenu.addItem(settings)
+        settingsItem.submenu = settingsMenu
+        menu.addItem(settingsItem)
 
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "文件")

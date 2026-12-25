@@ -66,13 +66,34 @@ final class ThemeSettingsTests: XCTestCase {
         let window = try XCTUnwrap(controller.window)
         XCTAssertEqual(controller.themePicker.numberOfItems, ThemeMode.allCases.count)
         XCTAssertEqual(controller.themePicker.titleOfSelectedItem, ThemeMode.light.title)
-        controller.themePicker.selectItem(at: 2)
+        controller.themePicker.selectItem(at: 0)
         controller.themePicker.sendAction(controller.themePicker.action, to: controller.themePicker.target)
         XCTAssertEqual(selected, [.dark])
         XCTAssertEqual(window.appearance?.name, .darkAqua)
         XCTAssertEqual(window.backgroundColor, EditorTheme.solarizedDark.background)
+        controller.updateTheme(mode: .default)
+        XCTAssertEqual(window.appearance?.name, .aqua)
+        XCTAssertEqual(window.backgroundColor, EditorTheme.solarizedLight.background)
         controller.updateTheme(mode: .system)
         XCTAssertNil(window.appearance)
+    }
+
+    func testSettingsAndStatusMenusProvideFourThemeModes() throws {
+        let delegate = AppDelegate()
+        let appMenu = delegate.makeApplicationMenu()
+        let settingsMenu = try XCTUnwrap(appMenu.items.compactMap(\.submenu).first { $0.title == "设置" })
+        let themeItem = try XCTUnwrap(settingsMenu.items.first { $0.title == "主题模式" })
+        let appThemeItems = try XCTUnwrap(themeItem.submenu?.items)
+        XCTAssertEqual(appThemeItems.map(\.title), ["暗黑", "明亮", "默认", "跟随系统"])
+        XCTAssertTrue(appThemeItems.allSatisfy { $0.target === delegate })
+        XCTAssertEqual(appThemeItems.filter { $0.state == .on }.count, 1)
+
+        let statusMenu = delegate.makeStatusMenu()
+        let statusTheme = try XCTUnwrap(statusMenu.items.first { $0.title == "主题模式" })
+        XCTAssertEqual(statusTheme.submenu?.items.map(\.title), ["暗黑", "明亮", "默认", "跟随系统"])
+        let darkItem = try XCTUnwrap(statusTheme.submenu?.items.first)
+        delegate.selectThemeFromMenu(darkItem)
+        XCTAssertEqual(statusTheme.submenu?.items.filter { $0.state == .on }.map(\.title), ["暗黑"])
     }
 
     func testFileMenuProvidesCommandTNewTabShortcut() throws {

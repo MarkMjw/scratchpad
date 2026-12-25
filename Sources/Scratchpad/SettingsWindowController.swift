@@ -65,7 +65,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let themePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let message = NSTextField(wrappingLabelWithString: "点击快捷键后录入新的组合，按 Esc 取消录入。")
     private let shortcutLabel = NSTextField(labelWithString: "全局快捷键")
-    private let appearanceLabel = NSTextField(labelWithString: "外观")
+    private let appearanceLabel = NSTextField(labelWithString: "主题模式")
     private let rootView = NSView()
     private var theme: EditorTheme
     private var mode: ThemeMode

@@ -186,7 +186,7 @@ final class NoteTabView: NSView, NSTextFieldDelegate {
         let textWidth = ceil((nameField.stringValue as NSString).size(withAttributes: [
             .font: NSFont.systemFont(ofSize: 12)
         ]).width)
-        return min(320, max(200, textWidth + 32, baseNameWidth))
+        return min(160, max(48, textWidth + 24, baseNameWidth))
     }
 
     private func restoreNameWidth() {
